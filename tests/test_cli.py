@@ -951,7 +951,7 @@ def test_a_lichess_download_that_breaks_is_mentioned(root, lichess, capsys, brok
     server.breaks = [(1, broken)]
     assert run_lichess(root, server) == 0
     out = capsys.readouterr().out
-    assert "1 game," in out and "from Lichess" in out and "Some games may be missing" in out
+    assert "1 game," in out and "The connection to Lichess broke off. Some games may be missing" in out
 
     assert run_lichess(root, server) == 0
     out = capsys.readouterr().out

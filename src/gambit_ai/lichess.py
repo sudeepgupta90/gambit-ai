@@ -161,7 +161,9 @@ def _records(url: str, ids: bytes | None, opener, sleep) -> Iterator[dict]:
                     if "id" not in record or "createdAt" not in record:
                         raise ValueError("an answer that is not a game")
                     yield record
-    except (OSError, HTTPException, ValueError) as error:
+    except HTTPException as error:
+        raise NetworkError("The connection to Lichess broke off") from error
+    except (OSError, ValueError) as error:
         raise NetworkError(f"Could not read games from Lichess: {error}") from error
 
 
