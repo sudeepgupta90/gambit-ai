@@ -27,6 +27,7 @@ from gambit_ai.patterns import (
     OpeningRow,
     Pattern,
     Score,
+    Stage,
     find_chances,
     find_patterns,
     find_pawns,
@@ -138,7 +139,7 @@ def render(games: list[GameFacts], days: int, notices: list[str], username: str,
             *_patterns(ranked, rare, find_pawns(games), context, len(games)),
             *_practice(pick_practice(games)),
             *_chances(chances),
-            *_openings(context.openings, len(games)),
+            *_openings(context, len(games)),
             *_leaks(leaks),
             *_numbers(context),
             FOOTNOTE,
@@ -397,7 +398,8 @@ def _chances(chances: list[Chances]) -> list[str]:
     ]
 
 
-def _openings(openings: list[OpeningRow], games: int) -> list[str]:
+def _openings(context: Context, games: int) -> list[str]:
+    openings = context.openings
     if not openings:
         return []
 
@@ -420,10 +422,23 @@ def _openings(openings: list[OpeningRow], games: int) -> list[str]:
         f"Ahead means your win chance was {AHEAD}% or more, behind means below {100 - AHEAD}%, and level is in between. "
         f"Ended sooner means the game was over before your move {LAST_OPENING_MOVE + 1}.",
         table(["Opening", "Games", "Score", "Ahead", "Level", "Behind", "Ended sooner"], rows),
+        *_stages(context.stages),
         "More on each opening below. The costliest kind of mistake is the one that lost you the most win chance in "
         f"total. The line you repeated most is the longest one, up to move {LINE_PLIES // 2}, that you played in at least "
         f"{LINE_GAMES} games.",
         *blocks,
+    ]
+
+
+def _stages(stages: list[Stage]) -> list[str]:
+    if min(stage.moves for stage in stages) < MIN_MOVES:
+        return []
+    known, early, middlegame = stages
+    return [
+        f"On average, one of your moves lost {known.loss:.1f} points of win chance while the moves still had an opening "
+        f"name, {early.loss:.1f} in the rest of your first {LAST_OPENING_MOVE} moves, and {middlegame.loss:.1f} in the "
+        f"middlegame. For your opponents it was {known.opponents_loss:.1f}, {early.opponents_loss:.1f} and "
+        f"{middlegame.opponents_loss:.1f}."
     ]
 
 

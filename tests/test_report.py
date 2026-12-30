@@ -1,5 +1,7 @@
 from datetime import datetime
 
+import pytest
+
 from gambit_ai.chesscom import Game
 from gambit_ai.facts import GameFacts, MoveFact
 from gambit_ai.openings import Opening
@@ -434,3 +436,27 @@ def test_learn_one_opening_move():
         "You reached it in 3 games. In 3 of them you played a4 and it cost you 5 points of win chance or more, 8 on "
         "average. That is only 3 games, so take it as a hint.\n\n   **Do this:** Open"
     ) in text
+
+
+def stages(known=300, early=300, middlegame=300):
+    """One game with enough moves in each stage; the named opening ends after 5 half-moves."""
+    def moves(loss):
+        return (
+            [fact(ply=0, move_number=1, phase="opening", loss=loss)] * known
+            + [fact(ply=10, move_number=6, phase="opening", loss=3 * loss)] * early
+            + [fact(loss=6 * loss)] * middlegame
+        )
+    return [facts(*moves(1.0), opponent=moves(1.5))] + [facts()] * 9
+
+
+def test_openings_say_what_a_move_costs_at_each_stage():
+    text = report(*stages())
+    assert (
+        "On average, one of your moves lost 1.0 points of win chance while the moves still had an opening name, "
+        "3.0 in the rest of your first 10 moves, and 6.0 in the middlegame. For your opponents it was 1.5, 4.5 and 9.0."
+    ) in text
+
+
+@pytest.mark.parametrize("few", ["known", "early", "middlegame"])
+def test_the_cost_of_a_move_needs_enough_moves_at_each_stage(few):
+    assert "On average, one of your moves" not in report(*stages(**{few: 299}))

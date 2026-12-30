@@ -72,6 +72,15 @@ class Phase:
 
 
 @dataclass(frozen=True)
+class Stage:
+    """What an average move cost at one stage of the game."""
+
+    moves: int  # of the player
+    loss: float  # points of win chance per move
+    opponents_loss: float
+
+
+@dataclass(frozen=True)
 class Score:
     label: str
     games: int
@@ -112,6 +121,7 @@ class Context:
     colours: list[Score]
     phases: list[Phase]
     openings: list[OpeningRow]
+    stages: list[Stage]  # known moves, the rest of the opening, the middlegame
 
 
 def find_patterns(games: list[GameFacts]) -> tuple[list[Pattern], list[Pattern]]:
@@ -198,6 +208,7 @@ def summarise(games: list[GameFacts]) -> Context:
             for phase in ("opening", "middlegame", "endgame")
         ],
         openings=_openings(games),
+        stages=_stages(games),
     )
 
 
@@ -281,6 +292,18 @@ def quality(moves: list[MoveFact]) -> Quality:
         sum(m.loss >= MISTAKE for m in moves),
         len(moves),
     )
+
+
+def _stages(games: list[GameFacts]) -> list[Stage]:
+    mine, theirs = defaultdict(list), defaultdict(list)
+    for facts in games:
+        for losses, moves in ((mine, facts.moves), (theirs, facts.opponent_moves)):
+            for move in moves:
+                losses["known" if move.ply < facts.opening.plies else move.phase].append(move.loss)
+    return [
+        Stage(len(mine[key]), mean(mine[key] or [0.0]), mean(theirs[key] or [0.0]))
+        for key in ("known", "opening", "middlegame")
+    ]
 
 
 def _score(label: str, games: list[GameFacts]) -> Score:
