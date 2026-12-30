@@ -6,7 +6,7 @@ import pytest
 from gambit_ai.chesscom import parse_game
 from gambit_ai.store import PositionEval, Store
 
-EVALS = [PositionEval(0, 12, 30, "e2e4"), PositionEval(1, 16, -10000, "e7e5", ("e7e5", "d1h5"), -2)]
+EVALS = [PositionEval(0, 12, 30, "e2e4"), PositionEval(1, 16, -10000, "e7e5", ("e7e5", "d1h5"), -2, -150)]
 
 
 @pytest.fixture

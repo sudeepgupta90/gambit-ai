@@ -42,20 +42,17 @@ class Engine:
 
     def evaluate(
         self, board: chess.Board, depth: int
-    ) -> tuple[int, str | None, tuple[str, ...], int | None]:
-        """Score for the side to move, the best move, the line it starts, and moves to mate."""
+    ) -> tuple[int, str | None, tuple[str, ...], int | None, int | None]:
+        """Return the fields of a PositionEval after its depth."""
         cp = _final_cp(board)
         if cp is not None:
-            return cp, None, (), None
+            return cp, None, (), None, None
         # A new `game` makes python-chess send ucinewgame.
-        info = self.engine.analyse(board, chess.engine.Limit(depth=depth), game=self)
-        score = info["score"].relative
-        if score.is_mate():
-            cp = MATE_CP if score > chess.engine.Cp(0) else -MATE_CP
-        else:
-            cp = score.score()
-        line = tuple(move.uci() for move in info.get("pv", [])[:LINE_PLIES])
-        return cp, line[0] if line else None, line, score.mate()
+        best, *others = self.engine.analyse(board, chess.engine.Limit(depth=depth), multipv=2, game=self)
+        score = best["score"].relative
+        line = tuple(move.uci() for move in best.get("pv", [])[:LINE_PLIES])
+        second = _cp(others[0]["score"].relative) if others else None
+        return _cp(score), line[0] if line else None, line, score.mate(), second
 
 
 def settings_key(engine_name: str) -> str:
@@ -68,7 +65,7 @@ def ply_count(game: Game) -> int:
 
 
 def evaluate_game(game: Game, evaluate) -> list[PositionEval]:
-    """Evaluate every position, then look deeper around the player's costly moves."""
+    """Evaluate every position, then look deeper around both players' costly moves."""
     parsed = _parse(game)
     board = parsed.board()
     positions = [board.copy()]
@@ -87,7 +84,7 @@ def evaluate_game(game: Game, evaluate) -> list[PositionEval]:
 
     costly = set()
     for ply, move in enumerate(moves):
-        if positions[ply].turn != game.player_is_white or move.uci() == evals[ply].best:
+        if move.uci() == evals[ply].best:
             continue
         # The position after the move is scored for the opponent, hence the minus.
         if win_chance(evals[ply].cp) - win_chance(-evals[ply + 1].cp) >= COSTLY_LOSS:
@@ -153,6 +150,12 @@ def analyse_games(
     finally:
         pool.shutdown()
     return failed
+
+
+def _cp(score: chess.engine.Score) -> int:
+    if score.is_mate():
+        return MATE_CP if score > chess.engine.Cp(0) else -MATE_CP
+    return score.score()
 
 
 def _final_cp(board: chess.Board) -> int | None:

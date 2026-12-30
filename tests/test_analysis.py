@@ -1,5 +1,6 @@
 import threading
 from pathlib import Path
+from unittest.mock import ANY
 
 import chess
 import chess.engine
@@ -92,8 +93,8 @@ def test_ply_count():
     assert ply_count(game()) == MIN_PLIES
 
 
-def test_only_costly_player_moves_are_searched_deeper():
-    engines = FakeEngines(scores({(3, 12): 300, (2, 16): 20, (3, 16): 250}))
+def test_only_costly_moves_are_searched_deeper():
+    engines = FakeEngines(scores({(3, 12): 300, (4, 12): -300, (2, 16): 20, (3, 16): 250}))
     evals = evaluate_game(game(), engines("").evaluate)
     assert engines.plies(12) == list(range(11))
     assert engines.plies(16) == [2, 3]
@@ -101,22 +102,19 @@ def test_only_costly_player_moves_are_searched_deeper():
     assert [e.depth for e in evals] == [12, 12, 16, 16] + [12] * 7
 
 
-def test_opponent_mistakes_are_not_searched_deeper():
+@pytest.mark.parametrize("player_is_white", [True, False])
+def test_both_players_costly_moves_are_searched_deeper(player_is_white):
     # Black's first reply gives White +300, and White keeps it on the next move.
     engines = FakeEngines(scores({(2, 12): 300, (3, 12): -300}))
-    evaluate_game(game(), engines("").evaluate)
-    assert engines.plies(16) == []
-
-
-def test_black_players_costly_moves_are_searched_deeper():
-    engines = FakeEngines(scores({(2, 12): 300}))
-    evaluate_game(game(player_is_white=False), engines("").evaluate)
+    evaluate_game(game(player_is_white=player_is_white), engines("").evaluate)
     assert engines.plies(16) == [1, 2]
 
 
 def test_playing_the_best_move_is_not_searched_deeper():
     def score(board, depth):
-        return (300 if board.ply() == 3 else 0), "g1f3"  # 2. Nf3
+        if board.ply() < 3:
+            return 0, "g1f3"  # 2. Nf3, after which Black stays on top
+        return (300 if board.turn == chess.BLACK else -300), "g1f3"
 
     engines = FakeEngines(score)
     evaluate_game(game(), engines("").evaluate)
@@ -240,11 +238,11 @@ def test_real_stockfish_is_repeatable():
 @pytest.mark.engine
 @needs_stockfish
 @pytest.mark.parametrize("fen, expected", [
-    ("6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1", (10000, "a1a8", ("a1a8",), 1)),  # mates
-    ("7k/R7/8/8/8/8/8/1R4K1 b - - 0 1", (-10000, "h8g8", ("h8g8", "b1b8"), -1)),  # gets mated
-    ("R5k1/5ppp/8/8/8/8/8/6K1 b - - 0 1", (-10000, None, (), None)),  # is mated
-    ("7k/5Q2/6K1/8/8/8/8/8 b - - 0 1", (0, None, (), None)),  # stalemate
-    ("7k/8/6K1/8/8/8/8/8 b - - 0 1", (0, None, (), None)),  # bare kings
+    ("6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1", (10000, "a1a8", ("a1a8",), 1, ANY)),  # mates
+    ("7k/R7/8/8/8/8/8/1R4K1 b - - 0 1", (-10000, "h8g8", ("h8g8", "b1b8"), -1, None)),  # gets mated
+    ("R5k1/5ppp/8/8/8/8/8/6K1 b - - 0 1", (-10000, None, (), None, None)),  # is mated
+    ("7k/5Q2/6K1/8/8/8/8/8 b - - 0 1", (0, None, (), None, None)),  # stalemate
+    ("7k/8/6K1/8/8/8/8/8 b - - 0 1", (0, None, (), None, None)),  # bare kings
 ])
 def test_real_stockfish_scores(fen, expected):
     with Engine(str(STOCKFISH)) as engine:
@@ -272,8 +270,17 @@ def test_interrupting_real_stockfish_does_not_hang(store):
 @needs_stockfish
 def test_real_stockfish_gives_a_playable_line():
     with Engine(str(STOCKFISH)) as engine:
-        cp, best, line, mate = engine.evaluate(chess.Board(), 12)
-    assert mate is None and line[0] == best and 4 <= len(line) <= LINE_PLIES
+        cp, best, line, mate, second = engine.evaluate(chess.Board(), 12)
+    assert mate is None and second <= cp and line[0] == best and 4 <= len(line) <= LINE_PLIES
     board = chess.Board()
     for move in line:
         board.push_uci(move)  # raises if illegal
+
+
+@pytest.mark.engine
+@needs_stockfish
+def test_real_stockfish_scores_the_second_best_move():
+    # Only Qxd5 wins the queen; the next best move keeps the game level.
+    with Engine(str(STOCKFISH)) as engine:
+        cp, best, _, _, second = engine.evaluate(chess.Board("6k1/5ppp/8/3q4/8/8/3Q1PPP/6K1 w - - 0 1"), 12)
+    assert best == "d2d5" and cp > 500 > second

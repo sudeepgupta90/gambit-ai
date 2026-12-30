@@ -16,6 +16,7 @@ class PositionEval:
     best: str | None  # UCI; None when the game is over
     line: tuple[str, ...] = ()  # the best play for both sides, UCI, starting with `best`
     mate: int | None = None  # moves to a forced mate; negative if the side to move gets mated
+    second: int | None = None  # score of the second-best move; None if there is only one
 
 
 # Chess.com usernames ignore case. Each player has their own view of a game,
@@ -32,6 +33,7 @@ CREATE TABLE IF NOT EXISTS final_months (
 );
 CREATE TABLE IF NOT EXISTS evals (
     game_id TEXT, settings TEXT, ply INTEGER, depth INTEGER, cp INTEGER, best TEXT, line TEXT, mate INTEGER,
+    second INTEGER,
     PRIMARY KEY (game_id, ply)
 );
 """
@@ -86,17 +88,21 @@ class Store:
         with self.db:
             self.db.execute("DELETE FROM evals WHERE game_id = ?", (game_id,))
             self.db.executemany(
-                "INSERT INTO evals VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                [(game_id, settings, e.ply, e.depth, e.cp, e.best, " ".join(e.line), e.mate) for e in evals],
+                "INSERT INTO evals VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (game_id, settings, e.ply, e.depth, e.cp, e.best, " ".join(e.line), e.mate, e.second)
+                    for e in evals
+                ],
             )
 
     def evals(self, game_id: str, settings: str) -> list[PositionEval] | None:
         """Return the game's evaluations made with these settings, or None if there are none."""
         rows = self.db.execute(
-            "SELECT ply, depth, cp, best, line, mate FROM evals WHERE game_id = ? AND settings = ? ORDER BY ply",
+            "SELECT ply, depth, cp, best, line, mate, second FROM evals"
+            " WHERE game_id = ? AND settings = ? ORDER BY ply",
             (game_id, settings),
         ).fetchall()
         return [
-            PositionEval(ply, depth, cp, best, tuple(line.split()), mate)
-            for ply, depth, cp, best, line, mate in rows
+            PositionEval(ply, depth, cp, best, tuple(line.split()), mate, second)
+            for ply, depth, cp, best, line, mate, second in rows
         ] or None
