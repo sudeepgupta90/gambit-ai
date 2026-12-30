@@ -215,3 +215,17 @@ def test_delivering_mate_keeps_it():
 
     assert moves_of(mate, mates={3: 1}, bests={3: "d8h4"})[-1].mate_kept
     assert moves_of(mate, mates={3: 1}, bests={3: "d8g5"})[-1].mate_kept  # another way to mate
+
+
+def test_moves_after_the_game_is_over_are_ignored():
+    pgn = '[SetUp "1"]\n[FEN "7k/8/6K1/8/8/8/8/8 w - - 0 1"]\n\n1. Kf6 Kg8 *'
+    odd = game("", pgn=pgn)
+    over = [PositionEval(ply, 0, 0, None) for ply in range(3)]
+
+    assert derive(odd, over).moves == []
+
+
+def test_en_passant_can_be_followed():
+    played = game("1. e4 a6 2. e5 d5 3. exd6 Nf6")
+
+    assert [fact.played for fact in derive(played, evals(played)).opponent_moves] == ["a6", "d5", "Nf6"]

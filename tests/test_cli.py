@@ -148,7 +148,7 @@ def test_slow_analysis_is_announced_before_it_starts(root, chesscom, capsys):
 
     run(root, chesscom, engines)
 
-    assert "few minutes" in seen[0]
+    assert "half an hour" in seen[0]
 
 
 def test_progress_is_a_handful_of_lines(root, record, capsys):

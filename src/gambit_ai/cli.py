@@ -63,7 +63,7 @@ def _gambit() -> None:
 @app.command("report")
 def _report_command(
     context: typer.Context,
-    days: Annotated[int | None, typer.Option(help="How far back to look (default: 30).")] = None,
+    days: Annotated[int | None, typer.Option(help="How far back to look (default: 180).")] = None,
     username: Annotated[str | None, typer.Option(help="Your Chess.com username.")] = None,
     time_class: Annotated[str | None, typer.Option(help="rapid, blitz, bullet, daily or all (default: all).")] = None,
     workers: Annotated[int | None, typer.Option(help="Games analysed at once (default: 4).")] = None,
@@ -163,7 +163,7 @@ def _analyse(games, store: Store, path: str, workers: int, engine_factory) -> tu
         names.append(engine.name)
         # analyse_games starts one engine to learn its name; the next one is the first to analyse.
         if next(starts) == 1:
-            _say("Analysing your games. A first run can take a few minutes.")
+            _say("Analysing your games. A first run can take half an hour. Ctrl-C keeps what is done.")
         return engine
 
     try:

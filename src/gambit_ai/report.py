@@ -4,7 +4,7 @@ import math
 from datetime import datetime
 
 from gambit_ai.facts import GameFacts, MoveFact
-from gambit_ai.patterns import MIN_OCCURRENCES, Chances, Context, OpeningRow, Pattern, Score, find_chances, find_patterns, pick_practice, summarise
+from gambit_ai.patterns import MIN_OCCURRENCES, OPENING_GAMES, Chances, Context, OpeningRow, Pattern, Score, find_chances, find_patterns, pick_practice, summarise
 
 FINDINGS = 3
 RESIGNATIONS_SHOWN = 3
@@ -124,8 +124,8 @@ def _patterns(games: list[GameFacts], context: Context) -> list[str]:
     if unnamed:
         blocks.append(
             f"{context.mistakes - unnamed} of your {context.mistakes} mistakes have one of these causes. "
-            f"Of the rest, {context.about_a_pawn} came down to about a pawn, and {context.no_material} changed "
-            "no material, such as a poor plan or a weakened king. This report cannot explain those yet."
+            f"Of the rest, {context.about_a_pawn} came down to a pawn or two, and {context.no_material} "
+            "were about something other than material, such as a poor plan or a weakened king. This report cannot explain those yet."
         )
     return blocks
 
@@ -231,7 +231,7 @@ def _numbers(context: Context) -> list[str]:
         "## Your games in numbers",
         _table(["Colour", "Games", "Score"], [f"| {r.label} | {r.games} | {_percent(r)} |" for r in colours]),
     ]
-    if len(colours) == 2:
+    if len(colours) == 2 and min(row.games for row in colours) >= OPENING_GAMES:
         white, black = colours
         if abs(white.score - black.score) <= math.hypot(white.margin, black.margin):
             blocks.append("No clear difference between the colours.")

@@ -70,6 +70,66 @@ def test_missing_a_free_piece():
     assert cause(fen, "g1f1", "d1d5 g8f7", "d5f6 f1g1") == Cause("missed_material")
 
 
+def test_a_free_piece_is_free_even_if_the_opponent_grabs_something_elsewhere():
+    # White takes the knight on g4, and only then does Black take the pawn on f2.
+    fen = "6k1/8/5q2/8/6n1/8/4QP2/2K5 w - - 0 1"
+    assert cause(fen, "c1b1", "e2g4 g8h8 c1b1 f6f2 g4c8 h8g7", "g8h8") == Cause("missed_material")
+    assert cause(fen, "c1b1", "e2g4 f6g7 g4g7 g8g7 f2f3", "g8h8") == Cause("missed_material")
+
+
+def test_a_hanging_piece_is_hanging_even_if_the_player_grabs_something_elsewhere():
+    fen = "6k1/8/5q2/8/6n1/8/4QP2/2K5 b - - 0 1"
+    assert cause(fen, "g8h8", "f6g5 c1b1 g8h8", "e2g4 f6f2 g4c8 h8g7") == Cause("hanging")
+
+
+def test_when_both_sides_of_the_choice_matter_the_larger_one_is_the_cause():
+    # The move loses a knight, but the best move would have won a rook.
+    fen = "3r2k1/8/8/8/3N3r/6P1/8/6K1 w - - 0 1"
+    assert cause(fen, "g1f1", "g3h4 g8h8 d4e2", "d8d4 f1e1 g8g7") == Cause("missed_material")
+
+
+def test_a_defended_pawn_is_not_a_target_for_a_king():
+    fen = "7k/8/8/4p3/2np4/8/2K5/8 w - - 0 1"
+    assert cause(fen, "c2b1", "c2d3 h8g8 d3c4 g8g7", "") == Cause("missed_tactic", None)
+
+
+def test_defended_pieces_of_equal_value_are_not_fork_targets():
+    fen = "7k/1p3p2/2n1n3/8/8/1N6/8/7K w - - 0 1"  # b7 and f7 defend the knights
+    assert cause(fen, "h1g1", "b3d4 b7b5 d4c6 h8g8", "") == Cause("missed_tactic", None)
+
+
+def test_a_fork_must_win_one_of_its_targets():
+    # The knight hits the queen and the rook, but takes the defended knight instead.
+    fen = "7k/1p6/2n5/1r3q2/8/1N6/8/7K w - - 0 1"
+    assert cause(fen, "h1g1", "b3d4 h8g8 d4c6 g8h7", "") == Cause("missed_tactic", None)
+
+
+def test_a_quiet_move_elsewhere_is_not_a_discovered_attack():
+    fen = "6k1/8/8/3n4/8/8/P7/3R3K w - - 0 1"
+    assert cause(fen, "h1g1", "a2a3 g8g7 d1d5 g7g6", "") == Cause("missed_tactic", None)
+
+
+def test_a_pawn_on_each_side_of_the_choice_is_not_a_tactic():
+    # The best move wins a pawn and the move played loses one.
+    fen = "6k1/8/8/3p4/7r/7P/8/3R2K1 w - - 0 1"
+    assert cause(fen, "g1f1", "d1d5 h4h8 g1g2", "h4h3 f1g2 h3h8") == Cause("pawn")
+
+
+def test_a_capture_on_another_square_is_not_taking_back():
+    fen = "6k1/8/8/3b4/8/8/8/3R2K1 w - - 0 1"
+    assert cause(fen, "g1h2", "d1d5 g8f7", "d5f7 h2g1", taken=("a1", 3)) == Cause("missed_material")
+
+
+def test_a_piece_that_steps_into_the_line_is_not_a_discovered_attack():
+    fen = "r5k1/8/8/8/8/3B4/6PP/3R2K1 w - - 0 1"
+    assert cause(fen, "g1f1", "d3e4 a8d8 d1d8 g8f7", "") == Cause("missed_tactic", None)
+
+def test_a_capture_that_is_answered_on_the_same_square_is_not_free():
+    # Rxd5 exd5 and the queen then wins the rook on a8: material comes only later.
+    fen = "r5k1/8/4p3/3n4/4Q3/8/8/3R2K1 w - - 0 1"
+    assert cause(fen, "g1h1", "d1d5 e6d5 e4d5 g8g7 d5a8 g7f6", "g8g7").key == "missed_tactic"
+
+
 def test_material_that_was_lost_anyway_is_not_blamed_on_the_move():
     fen = "3r2k1/8/8/8/3N4/8/8/6K1 w - - 0 1"
     assert cause(fen, "g1h1", "g1f1 d8d4 f1e2", "d8d4 h1g2") == Cause("no_material")
@@ -121,11 +181,13 @@ def find(fen, line, **evaluation_fields):
 def test_a_chance_needs_one_clearly_best_move():
     assert find(FORK, FORK_LINE, cp=300, second=0) == "fork"
     assert find(FORK, FORK_LINE, cp=300, second=290) is None
-    assert find(FORK, FORK_LINE, cp=300, second=None) == "fork"  # the only legal move
+    assert find(FORK, FORK_LINE, cp=300, second=None) is None  # the only legal move takes no skill
 
 
 def test_a_chance_in_a_lost_position_does_not_count():
     assert find(FORK, FORK_LINE, cp=-300, second=-900) is None
+    assert find(FORK, FORK_LINE, cp=-160, second=-900) == "fork"  # 36%, still playable
+    assert find(FORK, FORK_LINE, cp=-180, second=-900) is None  # 34%
 
 
 def test_kinds_of_chance():

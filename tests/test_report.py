@@ -202,13 +202,20 @@ def test_phases_with_few_moves_are_not_judged():
 
 def test_colours():
     lost = dict(player_result="resigned")
-    even = [facts(), facts(**lost), facts(player_is_white=False), facts(player_is_white=False, **lost)]
+    even = [facts(), facts(**lost), facts(player_is_white=False), facts(player_is_white=False, **lost)] * 5
     text = report(*even)
-    assert "| White | 2 | 50%" in text and "| Black | 2 | 50%" in text
+    assert "| White | 10 | 50%" in text and "| Black | 10 | 50%" in text
     assert "No clear difference between the colours." in text
 
     text = report(*[facts()] * 30, *[facts(player_is_white=False, **lost)] * 30)
     assert "You score clearly better as White." in text
+    # A gap of 20 points in 40 games is within luck.
+    close = [facts()] * 12 + [facts(**lost)] * 8 + [facts(player_is_white=False)] * 8 + [
+        facts(player_is_white=False, **lost)
+    ] * 12
+    assert "No clear difference" in report(*close)
+    few = report(*[facts()] * 9, *[facts(player_is_white=False, **lost)] * 9)
+    assert "clearly" not in few and "No clear" not in few
     assert "Black" not in report(facts()).split("*How to read")[0].split("## Your games")[1]
 
 
@@ -258,4 +265,4 @@ def test_report_says_how_many_mistakes_have_no_named_cause():
     others = [fact(loss=20.0, cause=Cause("no_material"))] * 6
     text = report(facts(*hanging(5), *pawns, *others))
     assert "5 of your 20 mistakes have one of these causes." in text
-    assert "9 came down to about a pawn, and 6 changed no material" in text
+    assert "9 came down to a pawn or two, and 6 were about something other than material" in text

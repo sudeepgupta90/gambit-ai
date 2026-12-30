@@ -55,6 +55,8 @@ def derive(game: Game, evals: list[PositionEval]) -> GameFacts:
     for ply, node in enumerate(parsed.mainline()):
         move, mover = node.move, board.turn
         position, after = evals[ply], evals[ply + 1]
+        if position.best is None:  # the game was already over, but the file goes on
+            break
         best = chess.Move.from_uci(position.best)
         win_before = win_chance(position.cp)
         # The evaluation after the move is from the other side's view.

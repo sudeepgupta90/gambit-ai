@@ -113,10 +113,31 @@ def test_chances_are_found_missed_or_in_between():
     ) == {"fork": (1, 1, 4)}
 
 
+def mate(length, kept=True, played="Qg5", **overrides):
+    return fact(chance=f"mate in {length}", mate_kept=kept, played=played, **overrides)
+
+
+def test_a_mating_attack_counts_once_under_its_first_length():
+    attack = [mate(3, best_uci="a1a2"), mate(2, best_uci="a2a3"), mate(1, best_uci="a3a4", played="Qa4#")]
+    assert chances(*attack) == {"mate in 3": (1, 0, 1)}
+    assert chances(*attack[:2], mate(1, kept=False)) == {"mate in 3": (0, 1, 1)}
+    assert chances(attack[0], fact(), attack[2]) == {"mate in 3": (1, 0, 1), "mate in 1": (1, 0, 1)}
+
+
+def test_a_slower_win_does_not_find_a_mate_in_one():
+    slower = [mate(1), mate(1, best_uci="a1a2", played="Qa2#")]
+    assert chances(*slower) == {"mate in 1": (0, 1, 1)}
+
+
+def test_a_repeated_chance_is_missed_if_any_turn_was_costly():
+    turns = [fact(chance="fork", loss=12.0), fact(chance="fork", loss=6.0)]
+    assert chances(*turns) == {"fork": (0, 1, 1)}
+
+
 def test_mates_are_listed_shortest_first_after_the_other_kinds():
     kinds = ["mate in 3", "mate in 1", "mate in 4 or more", "fork"]
-    moves = [fact(chance=kind, best_uci=f"a1a{n + 2}") for n, kind in enumerate(kinds * 1)]
-    assert [c.kind for c in find_chances([facts(*moves, fact(), *moves[1:3])])] == [
+    games = [facts(fact(chance=kind)) for kind in kinds + kinds[:3]]
+    assert [c.kind for c in find_chances(games)] == [
         "fork", "mate in 1", "mate in 3", "mate in 4 or more",
     ]
 
@@ -183,7 +204,7 @@ def test_early_resignation():
 def test_a_mate_counts_as_found_only_if_it_was_kept():
     # Both moves still win easily, so neither loses any win chance.
     assert chances(
-        fact(chance="mate in 2", mate_kept=True), fact(chance="mate in 2", mate_kept=False, best_uci="a1a2")
+        mate(2), fact(), mate(2, kept=False)
     ) == {"mate in 2": (1, 1, 2)}
 
 

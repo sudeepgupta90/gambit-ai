@@ -203,20 +203,33 @@ def _reached_winning(facts: GameFacts) -> bool:
     return on_last_turn or any(m.win_before >= WINNING for m in facts.moves)
 
 
+def _same_chance(move: MoveFact) -> tuple | None:
+    """Equal for consecutive moves that belong to one chance."""
+    if move.chance is None:
+        return None
+    return ("mate",) if move.chance.startswith("mate") else (move.chance, move.best_uci)
+
+
 def _chance_order(row: Chances) -> tuple[bool, int, str]:
     is_mate = row.kind.startswith("mate")
     return is_mate, 0 if is_mate else -row.total - row.opponents_total, row.kind
 
 
 def _chances(moves: list[MoveFact]) -> list[tuple[str, str]]:
-    """Kind and outcome of each chance. The same best move on consecutive turns is one chance."""
+    """Kind and outcome of each chance.
+
+    The same best move on consecutive turns is one chance. So is a whole mating attack, under its first length.
+    """
     chances = []
-    for (kind, _), run in groupby(moves, key=lambda m: (m.chance, m.best_uci)):
-        if kind is None:
+    for same, run in groupby(moves, key=_same_chance):
+        if same is None:
             continue
         run = list(run)
+        kind = run[0].chance
         losses = [move.loss for move in run]
-        if kind.startswith("mate"):
+        if kind == "mate in 1":
+            outcome = "found" if run[0].played.endswith("#") else "missed"
+        elif kind.startswith("mate"):
             outcome = "found" if run[-1].mate_kept else "missed"
         elif losses[-1] < FOUND:
             outcome = "found"

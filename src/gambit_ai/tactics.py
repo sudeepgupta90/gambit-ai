@@ -1,5 +1,6 @@
 """Work out why a mistake was one, by following the engine's lines and counting material."""
 
+import math
 from dataclasses import dataclass
 
 import chess
@@ -41,12 +42,16 @@ def diagnose(board: chess.Board, move: chess.Move, before: PositionEval, after: 
     if kept - got >= MATERIAL:
         if got <= -MATERIAL and -got >= kept:
             ply = next(ply for ply, balance in actual if balance <= -MATERIAL)
-            return Cause("hanging") if ply == 1 else Cause("allowed_tactic", _tactic(replied, after.line, ply))
+            if ply == 1 or _takes_freely(replied, after.line):
+                return Cause("hanging")
+            return Cause("allowed_tactic", _tactic(replied, after.line, ply))
         if kept >= MATERIAL:
             if kept - _taken_back(before, taken) < MATERIAL:
                 return Cause("missed_recapture")
             ply = next(ply for ply, balance in best if balance >= MATERIAL)
-            return Cause("missed_material") if ply == 1 else Cause("missed_tactic", _tactic(board, before.line, ply))
+            if ply == 1 or _takes_freely(board, before.line):
+                return Cause("missed_material")
+            return Cause("missed_tactic", _tactic(board, before.line, ply))
     if before.best is not None and is_pawn_break(board, chess.Move.from_uci(before.best)):
         return Cause("missed_break")
     return Cause("pawn" if kept - got >= 1 else "no_material")
@@ -59,7 +64,8 @@ def chance(board: chess.Board, evaluation: PositionEval, taken: Taken) -> str | 
     win = win_chance(evaluation.cp)
     if win < PLAYABLE:
         return None
-    if evaluation.second is not None and win - win_chance(evaluation.second) < ONLY_MOVE_MARGIN:
+    # Finding the only legal move takes no skill.
+    if evaluation.second is None or win - win_chance(evaluation.second) < ONLY_MOVE_MARGIN:
         return None
     start = _balance(board, board.turn)
     points = [(ply, balance - start) for ply, balance in _quiet_points(board, evaluation.line, board.turn)]
@@ -67,7 +73,7 @@ def chance(board: chess.Board, evaluation: PositionEval, taken: Taken) -> str | 
         return None
     ply = next(ply for ply, balance in points if balance >= MATERIAL)
     tactic = _tactic(board, evaluation.line, ply)
-    if tactic is None and ply == 1:
+    if tactic is None and (ply == 1 or _takes_freely(board, evaluation.line)):
         return "hanging piece"
     return tactic or "other tactic"
 
@@ -103,6 +109,15 @@ def _taken_back(evaluation: PositionEval, taken: Taken) -> int:
     return value if evaluation.best[2:4] == square else 0
 
 
+def _takes_freely(board: chess.Board, line: tuple[str, ...]) -> bool:
+    """Whether the line starts by taking something that is not taken back, whatever else gets captured."""
+    first = chess.Move.from_uci(line[0])
+    taken = board.piece_type_at(first.to_square)
+    if taken is None or PIECE_VALUES[taken] < MATERIAL:
+        return False
+    return len(line) == 1 or line[1][2:4] != line[0][2:4]
+
+
 def _tactic(board: chess.Board, line: tuple[str, ...], plies: int) -> str | None:
     """Name the tactic that the side to move starts at once and that has paid off after `plies`."""
     moves = [chess.Move.from_uci(uci) for uci in line[:plies]]
@@ -117,12 +132,14 @@ def _tactic(board: chess.Board, line: tuple[str, ...], plies: int) -> str | None
     answered = threat.copy(stack=False)
     answered.push(reply)
     won = answered.piece_type_at(second.to_square)
-    if won is None or PIECE_VALUES[won] < PIECE:
-        return None
+    if won is None or PIECE_VALUES[won] < PIECE or reply.to_square == second.to_square:
+        return None  # nothing much was won, or it only stepped onto that square with the reply
 
     line_between = chess.SquareSet.between(second.from_square, second.to_square)
     if second.from_square == first.to_square:
-        attacker = PIECE_VALUES[threat.piece_type_at(first.to_square)]
+        piece = threat.piece_type_at(first.to_square)
+        # A king can only take what is undefended, so nothing is worth more than it.
+        attacker = math.inf if piece == chess.KING else PIECE_VALUES[piece]
         targets = [
             square for square in threat.attacks(first.to_square) if _is_target(threat, square, enemy, attacker)
         ]
@@ -140,7 +157,7 @@ def _tactic(board: chess.Board, line: tuple[str, ...], plies: int) -> str | None
     return None
 
 
-def _is_target(board: chess.Board, square: chess.Square, enemy: chess.Color, attacker: int) -> bool:
+def _is_target(board: chess.Board, square: chess.Square, enemy: chess.Color, attacker: float) -> bool:
     """Whether attacking this square with a piece worth `attacker` is a real threat."""
     piece = board.piece_at(square)
     if piece is None or piece.color != enemy:

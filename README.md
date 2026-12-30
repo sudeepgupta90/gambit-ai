@@ -4,7 +4,7 @@
 
 A personal chess coach that finds the recurring weaknesses in your own games and helps you fix them.
 
-> **Status:** version 0.1, early. One command reports on your recent games. Study suggestions are not built yet.
+> **Status:** version 0.2, early. One command reports on your recent games. Study plans are not built yet.
 
 ## The idea
 
