@@ -78,8 +78,8 @@ To look at one game, give its Chess.com link, or nothing for your latest game:
 ```
 
 It shows what decided the game (your opponent's costliest mistakes if you won, yours if you did not, and whether you lost
-a position you could still play), a label for each move worth a look (inaccuracy, mistake or blunder: a win chance lower by 5, 10 or 15 points, as on
-Lichess), and how both players did in each phase. Add `--all-moves` for every move.
+a position you could still play), a label for each move worth a look (inaccuracy, mistake or blunder: a win chance lower
+by 5, 10 or 15 points, as on Lichess), and how both players did in each phase. Add `--all-moves` for every move.
 
 The first run of the report analyses about 15 games a minute on a four-core laptop, so 180 days can take half an hour if you play a
 lot. For a quick first look, use `--days 30`. Later runs only analyse new games. You can stop with
