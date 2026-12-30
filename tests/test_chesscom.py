@@ -127,3 +127,50 @@ def test_odd_usernames_stay_inside_the_url():
 
     fetch_month("a/b?c", 2026, 3, opener)
     assert seen == ["https://api.chess.com/pub/player/a%2Fb%3Fc/games/2026/03"]
+
+
+def busy(retry_after=None):
+    headers = {} if retry_after is None else {"Retry-After": retry_after}
+    return HTTPError("https://api.chess.com", 429, "Too Many Requests", headers, io.BytesIO())
+
+
+def fetch_with(*answers):
+    """Fetch a month with these answers in turn. Return the games, or the error, and the waits in between."""
+    answers, waits = list(answers), []
+
+    def opener(request, timeout):
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return io.BytesIO(answer)
+
+    try:
+        return fetch_month("alice", 2026, 3, opener, waits.append), waits
+    except NetworkError as error:
+        return error, waits
+
+
+def test_a_busy_server_is_asked_again_after_a_pause():
+    assert fetch_with(busy(), b'{"games": []}') == ([], [10])
+
+
+def test_the_pause_is_the_one_the_server_asks_for():
+    assert fetch_with(busy("25"), b'{"games": []}') == ([], [25])
+
+
+@pytest.mark.parametrize("asked, pause", [("3600", 60), ("-5", 10), ("Wed, 21 Oct 2026 07:28:00 GMT", 10)])
+def test_an_odd_or_long_pause_is_limited(asked, pause):
+    assert fetch_with(busy(asked), b'{"games": []}')[1] == [pause]
+
+
+def test_a_server_that_stays_busy_is_a_network_error():
+    first = busy()
+    error, waits = fetch_with(first, busy(), busy())
+    assert "too many requests" in str(error)
+    assert waits == [10, 30]
+    assert first.fp.closed
+
+
+def test_other_errors_are_not_tried_again():
+    error, waits = fetch_with(http_error(500), b'{"games": []}')
+    assert "HTTP 500" in str(error) and waits == []

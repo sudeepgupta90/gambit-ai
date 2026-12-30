@@ -2,6 +2,7 @@
 
 import json
 import re
+import time
 import urllib.request
 from dataclasses import dataclass
 from datetime import datetime
@@ -12,6 +13,8 @@ from urllib.parse import quote
 API = "https://api.chess.com/pub/player"
 USER_AGENT = "gambit-ai/0.1"
 TIMEOUT_SECONDS = 30
+PAUSES = (10, 30)  # seconds before asking a busy server again, if it does not say how long
+LONGEST_PAUSE = 60
 
 DRAWS = {"agreed", "repetition", "stalemate", "insufficient", "50move", "timevsinsufficient"}
 FAMILY = re.compile(r".*?-(?:Opening|Defense|Game|Gambit|Attack|System)(?=-|$)")
@@ -24,6 +27,14 @@ class UnknownPlayer(Exception):
 
 class NetworkError(Exception):
     """Chess.com could not be reached or gave an unusable answer."""
+
+
+class ServerBusy(NetworkError):
+    """Chess.com got too many requests. `pause` is the wait it asks for in seconds, or 0 if it does not say."""
+
+    def __init__(self, retry_after: str) -> None:
+        super().__init__("Chess.com says there were too many requests")
+        self.pause = int(retry_after) if retry_after.isdecimal() else 0
 
 
 @dataclass(frozen=True)
@@ -86,8 +97,17 @@ def months_between(start: datetime, end: datetime) -> list[tuple[int, int]]:
     return [(n // 12, n % 12 + 1) for n in range(first, last + 1)]
 
 
-def fetch_month(username: str, year: int, month: int, opener=urllib.request.urlopen) -> list[dict]:
+def fetch_month(username: str, year: int, month: int, opener=urllib.request.urlopen, sleep=time.sleep) -> list[dict]:
     """Return the API's records of every game the player finished in a month."""
+    for pause in PAUSES:
+        try:
+            return _fetch(username, year, month, opener)
+        except ServerBusy as busy:
+            sleep(min(busy.pause or pause, LONGEST_PAUSE))
+    return _fetch(username, year, month, opener)
+
+
+def _fetch(username: str, year: int, month: int, opener) -> list[dict]:
     player = quote(username.lower(), safe="")
     url = f"{API}/{player}/games/{year}/{month:02}"
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
@@ -98,6 +118,8 @@ def fetch_month(username: str, year: int, month: int, opener=urllib.request.urlo
         error.close()
         if error.code == 404:
             raise UnknownPlayer(username) from error
+        if error.code == 429:
+            raise ServerBusy(error.headers.get("Retry-After") or "") from error
         raise NetworkError(f"Chess.com answered with HTTP {error.code}") from error
     except (OSError, HTTPException, ValueError, KeyError, TypeError) as error:
         raise NetworkError(f"Could not read games from Chess.com: {error}") from error
