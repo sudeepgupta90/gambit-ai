@@ -25,7 +25,7 @@ Other open-source tools already find tactical mistakes, thrown wins and clock tr
 | 0.6 Coach | Ask Claude about your findings; specialist coaches come later | It explains better than the report alone |
 | 0.7 Public launch | Install with one command on Linux, macOS or Windows, with Lichess support | A few other players find it useful |
 
-Each release gets its own spec and plan in `docs/superpowers/`. Versions 0.1 to 0.5 work without Claude.
+Each release gets its own spec and plan, kept out of the repository. Versions 0.1 to 0.5 work without Claude.
 
 Diagnosis comes before structure because the first real report named a cause for only about 15% of mistakes.
 

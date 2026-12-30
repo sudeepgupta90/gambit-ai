@@ -11,3 +11,8 @@ __pycache__/
 
 # Secrets
 .env
+
+# Private planning notes
+/project.md
+/docs/superpowers/
+/.superpowers/
