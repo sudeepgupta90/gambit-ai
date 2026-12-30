@@ -4,6 +4,7 @@ import math
 from datetime import datetime
 
 from gambit_ai.facts import GameFacts, MoveFact
+from gambit_ai.markdown import table
 from gambit_ai.patterns import MIN_OCCURRENCES, OPENING_GAMES, Chances, Context, OpeningRow, Pattern, Score, find_chances, find_patterns, pick_practice, summarise
 
 FINDINGS = 3
@@ -119,7 +120,7 @@ def _patterns(games: list[GameFacts], context: Context) -> list[str]:
     others = ranked[FINDINGS:] + [p for p in rare if p.occurrences]
     if others:
         rows = [f"| {p.title} | {p.occurrences} | {p.opponents} | {p.total_loss:.0f} |" for p in others]
-        blocks += ["**Also seen:**", _table(["Cause", "You", "Opponents", "Win-chance points lost in total"], rows)]
+        blocks += ["**Also seen:**", table(["Cause", "You", "Opponents", "Win-chance points lost in total"], rows)]
     unnamed = context.about_a_pawn + context.no_material
     if unnamed:
         blocks.append(
@@ -165,12 +166,8 @@ def _practice(moves: list[MoveFact]) -> list[str]:
     return [
         "## Try these",
         "Wins you missed, from your own games. Find the move on the board before you open the game.",
-        _table(["Move", "Position", "Hint", "Check yourself"], rows),
+        table(["Move", "Position", "Hint", "Check yourself"], rows),
     ]
-
-
-def _table(headings: list[str], rows: list[str]) -> str:
-    return "\n".join([f"| {' | '.join(headings)} |", "|---" * len(headings) + "|", *rows])
 
 
 def _example(move: MoveFact) -> str:
@@ -200,7 +197,7 @@ def _chances(chances: list[Chances]) -> list[str]:
         "## Tactics",
         "Positions where one move was clearly best and won at least 2 pawns' worth of material, or forced "
         f"checkmate. Rows with fewer than {MIN_FOR_PERCENT} chances are too small to judge.",
-        _table(["Chance", "You found", "Opponents found"], rows),
+        table(["Chance", "You found", "Opponents found"], rows),
     ]
 
 
@@ -221,7 +218,7 @@ def _openings(openings: list[OpeningRow]) -> list[str]:
         "## Openings",
         "Openings and variations you reached at least 10 times. If your win chance at move 13 is good but your "
         "score is not, the opening is not the problem.",
-        _table(["Opening", "Games", "Score", "Win chance at move 13", "Mistakes up to move 12"], rows),
+        table(["Opening", "Games", "Score", "Win chance at move 13", "Mistakes up to move 12"], rows),
     ]
 
 
@@ -229,7 +226,7 @@ def _numbers(context: Context) -> list[str]:
     colours = [row for row in context.colours if row.games]
     blocks = [
         "## Your games in numbers",
-        _table(["Colour", "Games", "Score"], [f"| {r.label} | {r.games} | {_percent(r)} |" for r in colours]),
+        table(["Colour", "Games", "Score"], [f"| {r.label} | {r.games} | {_percent(r)} |" for r in colours]),
     ]
     if len(colours) == 2 and min(row.games for row in colours) >= OPENING_GAMES:
         white, black = colours
@@ -250,7 +247,7 @@ def _numbers(context: Context) -> list[str]:
             rows.append(f"| {PHASES[phase.label]} | too few moves to judge | | | |")
     if rows:
         headings = ["Phase", "Your accuracy", "Opponents", "Your moves that were mistakes", "Opponents"]
-        blocks.append(_table(headings, rows))
+        blocks.append(table(headings, rows))
 
     if context.reached_winning:
         blocks.append(

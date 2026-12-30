@@ -11,10 +11,14 @@ LAST_OPENING_MOVE = 10
 PIECE_VALUES = {chess.PAWN: 1, chess.KNIGHT: 3, chess.BISHOP: 3, chess.ROOK: 5, chess.QUEEN: 9, chess.KING: 0}
 
 
+def limit_cp(cp: int) -> int:
+    """Beyond 10 pawns, and with a forced mate, more makes no difference."""
+    return max(-MAX_CP, min(MAX_CP, cp))
+
+
 def win_chance(cp: int) -> float:
     """Percentage for the side that the centipawn score favours when positive."""
-    cp = max(-MAX_CP, min(MAX_CP, cp))
-    return 100 / (1 + math.exp(-0.00368208 * cp))
+    return 100 / (1 + math.exp(-0.00368208 * limit_cp(cp)))
 
 
 def accuracy(loss: float) -> float:

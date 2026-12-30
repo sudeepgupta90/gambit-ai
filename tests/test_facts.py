@@ -229,3 +229,17 @@ def test_en_passant_can_be_followed():
     played = game("1. e4 a6 2. e5 d5 3. exd6 Nf6")
 
     assert [fact.played for fact in derive(played, evals(played)).opponent_moves] == ["a6", "d5", "Nf6"]
+
+
+@pytest.mark.parametrize("before, after, expected", [(50, 150, 200), (10000, 0, 1000), (0, -40, 0), (-3000, 10000, 0)])
+def test_centipawn_loss(before, after, expected):
+    # `after` is scored for the opponent.
+    [fact] = moves_of(game("1. e4"), cps={0: before, 1: after})
+
+    assert fact.cp_loss == expected
+
+
+def test_the_best_move_loses_no_centipawns():
+    [fact] = moves_of(game("1. e4"), cps={1: 300}, bests={0: "e2e4"})
+
+    assert fact.cp_loss == 0

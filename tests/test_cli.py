@@ -446,3 +446,58 @@ def test_reports_for_other_players_do_not_replace_yours(root, chesscom):
         assert main(["report", "--username", name], root, chesscom, FakeEngines(), now=NOW) == 0
     names = {path.name.split("-", 3)[3] for path in (root / "data" / "reports").iterdir()}
     assert names == {"alice-all-180-days.md", "bob-all-180-days.md"}
+
+
+def run_game(root, fetch, *args, engines=None):
+    return main(["game", *args], root=root, fetch=fetch, engine_factory=engines or FakeEngines(), now=NOW)
+
+
+@pytest.mark.parametrize("link", ["https://www.chess.com/game/live/2", "https://www.chess.com/game/live/2?move=5", "2"])
+def test_one_game_by_link_or_number(root, record, capsys, link):
+    fetch = FakeChessCom({(2026, 12): [record(1), record(2), record(22)]})
+
+    assert run_game(root, fetch, link) == 0
+
+    out, err = capsys.readouterr()
+    assert "about half a minute" in err
+    assert out.startswith("# You (") and "/live/2\n" in out
+    assert not (root / "data" / "reports").exists()
+
+
+def test_the_latest_game_is_the_default(root, record, capsys):
+    fetch = FakeChessCom({(2026, 12): [record(1, NOW - timedelta(days=1)), record(2, NOW - timedelta(days=3))]})
+
+    assert run_game(root, fetch) == 0
+
+    assert "/live/1\n" in capsys.readouterr().out
+
+
+def test_a_stored_game_needs_no_download(root, chesscom, capsys):
+    run(root, chesscom)
+    chesscom.asked.clear()
+    engines = FakeEngines()
+
+    assert run_game(root, chesscom, "1", engines=engines) == 0
+
+    assert chesscom.asked == [] and engines.evaluations == 0
+
+
+def test_an_unknown_game_is_explained(root, chesscom, capsys):
+    assert run_game(root, chesscom, "999") == 1
+    err = capsys.readouterr().err
+    assert "Game 999 is not among alice's games of the last 180 days" in err and "--days" in err
+
+    assert run_game(root, chesscom, "nonsense") == 1
+    assert "nonsense is not a Chess.com game link or number" in capsys.readouterr().err
+
+
+def test_a_game_too_short_to_analyse(root, record, capsys):
+    assert run_game(root, FakeChessCom({(2026, 12): [record(1, pgn=SHORT_PGN)]})) == 1
+
+    assert "too short to analyse" in capsys.readouterr().err
+
+
+def test_no_games_at_all(root, capsys):
+    assert run_game(root, FakeChessCom()) == 1
+
+    assert "No games found for alice in the last 180 days" in capsys.readouterr().err

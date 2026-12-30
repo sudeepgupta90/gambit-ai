@@ -2,8 +2,11 @@
 
 import itertools
 import logging
+import re
 import sqlite3
 import sys
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Annotated
@@ -12,17 +15,28 @@ import chess.engine
 import typer
 
 from gambit_ai.analysis import MIN_PLIES, Engine, analyse_games, ply_count, settings_key
-from gambit_ai.chesscom import NetworkError, UnknownPlayer, fetch_month, months_between, parse_game
+from gambit_ai.chesscom import Game, NetworkError, UnknownPlayer, fetch_month, months_between, parse_game
 from gambit_ai.config import ConfigError, Settings, load_settings
-from gambit_ai.facts import derive
+from gambit_ai.facts import GameFacts, derive
+from gambit_ai.game import render_game
 from gambit_ai.report import render
 from gambit_ai.stockfish import EngineSetupError, find_stockfish, install_stockfish
 from gambit_ai.store import Store
 
 FAILURES_SHOWN = 5
 
-# The callback below keeps "report" a subcommand while it is the only one.
 app = typer.Typer(no_args_is_help=True, add_completion=False)
+
+
+@dataclass(frozen=True)
+class Tools:
+    """What the commands work with; tests replace the parts that reach outside."""
+
+    root: Path
+    now: datetime
+    fetch: Callable
+    engine_factory: Callable
+    install: Callable
 
 
 class CommandError(Exception):
@@ -45,11 +59,12 @@ def main(
     root = Path.cwd() if root is None else root
     now = datetime.now(timezone.utc) if now is None else now
 
-    def run_report(options: dict) -> int:
-        return _run(options, root, now, fetch, engine_factory, install)
+    def run(command, options: dict, *args) -> int:
+        """Run `command(settings, tools, *args)` and return the exit code."""
+        return _run(command, options, args, Tools(root, now, fetch, engine_factory, install))
 
     try:
-        app(args=argv, prog_name="gambit", obj=run_report)
+        app(args=argv, prog_name="gambit", obj=run)
     except SystemExit as exit:  # how Typer ends every command
         return exit.code
     return 0
@@ -70,15 +85,26 @@ def _report_command(
 ) -> None:
     """Report on your recent games. Options override data/config.toml."""
     options = {"days": days, "username": username, "time_class": time_class, "workers": workers}
-    raise typer.Exit(context.obj(options))
+    raise typer.Exit(context.obj(_report, options))
 
 
-def _run(options: dict, root: Path, now: datetime, fetch, engine_factory, install) -> int:
-    """Make the report and return the exit code, with one line on stderr if it fails."""
+@app.command("game")
+def _game_command(
+    context: typer.Context,
+    link: Annotated[str | None, typer.Argument(help="Chess.com link or number (default: your latest game).")] = None,
+    username: Annotated[str | None, typer.Option(help="Your Chess.com username.")] = None,
+    all_moves: Annotated[bool, typer.Option("--all-moves", help="List every move of both players.")] = False,
+) -> None:
+    """Show what decided one of your games."""
+    raise typer.Exit(context.obj(_game, {"username": username}, link, all_moves))
+
+
+def _run(command, options: dict, args: tuple, tools: Tools) -> int:
+    """Run the command and return the exit code, with one line on stderr if it fails."""
     # Ctrl-C also reaches Stockfish, and asyncio then warns about a process that is already gone.
     logging.getLogger("asyncio").setLevel(logging.ERROR)
     try:
-        _report(load_settings(root, options), root, now, fetch, engine_factory, install)
+        command(load_settings(tools.root, options), tools, *args)
     except KeyboardInterrupt:
         if sys.stderr.isatty():
             _say("")  # leave the progress line
@@ -88,51 +114,100 @@ def _run(options: dict, root: Path, now: datetime, fetch, engine_factory, instal
         _say(" ".join(str(error).split()))
         return 1
     except (OSError, sqlite3.Error) as error:
-        _say(" ".join(f"Could not use the files in {root / 'data'} (gambit.db, reports): {error}".split()))
+        _say(" ".join(f"Could not use the files in {tools.root / 'data'} (gambit.db, reports): {error}".split()))
         return 1
     return 0
 
 
-def _report(settings: Settings, root: Path, now: datetime, fetch, engine_factory, install) -> None:
-    since = now - timedelta(days=settings.days)
+def _report(settings: Settings, tools: Tools) -> None:
+    since = tools.now - timedelta(days=settings.days)
     notices = []
-    with Store(root / "data" / "gambit.db") as store:
-        network_error = _download(store, settings.username, since, now, fetch)
+    with Store(tools.root / "data" / "gambit.db") as store:
+        network_error = _download(store, settings.username, since, tools)
         if network_error:
             if not store.games(settings.username, since=0):
                 raise CommandError(str(network_error))
             notices.append(f"{network_error}. Some games may be missing.")
         games = store.games(settings.username, int(since.timestamp()), settings.time_class)
-        facts = []
-        if games:
-            path = find_stockfish(settings.stockfish, root)
-            if path is None:
-                _say("No Stockfish found. Downloading it (81 MB) to engines/stockfish...")
-                path = install(root)
-            failed, key = _analyse(games, store, str(path), settings.workers, engine_factory)
-            if failed:
-                for game_id, reason in list(failed.items())[:FAILURES_SHOWN]:
-                    _say(f"Could not analyse {game_id}: {reason}")
-                games_are = "game could not be analysed and is" if len(failed) == 1 else "games could not be analysed and are"
-                notices.append(f"{len(failed)} {games_are} not in this report.")
-            # Games that failed, or were too short to analyse, have no evaluations.
-            for game in games:
-                evals = store.evals(game.id, key)
-                if evals:
-                    facts.append(derive(game, evals))
+        facts, failed = _facts(
+            games, store, settings, tools,
+            "Analysing your games. A first run can take half an hour. Ctrl-C keeps what is done.",
+        )
+        if failed:
+            for game_id, reason in list(failed.items())[:FAILURES_SHOWN]:
+                _say(f"Could not analyse {game_id}: {reason}")
+            games_are = "game could not be analysed and is" if len(failed) == 1 else "games could not be analysed and are"
+            notices.append(f"{len(failed)} {games_are} not in this report.")
 
     text = render(facts, settings.days, notices, settings.username, settings.time_class)
-    saved = root / "data" / "reports" / f"{now.astimezone().date()}-{settings.username.lower()}-{settings.time_class}-{settings.days}-days.md"
+    saved = tools.root / "data" / "reports" / f"{tools.now.astimezone().date()}-{settings.username.lower()}-{settings.time_class}-{settings.days}-days.md"
     saved.parent.mkdir(parents=True, exist_ok=True)
     saved.write_text(text, encoding="utf-8")
     sys.stdout.write(text)
     _say(f"Report saved to {saved}")
 
 
-def _download(store: Store, username: str, since: datetime, now: datetime, fetch) -> NetworkError | None:
+def _game(settings: Settings, tools: Tools, link: str | None, all_moves: bool) -> None:
+    number = None
+    if link is not None:
+        found = re.search(r"/(\d+)(?:[/?#]|$)|^(\d+)$", link)
+        if not found:
+            raise CommandError(f"{link} is not a Chess.com game link or number.")
+        number = found[1] or found[2]
+    with Store(tools.root / "data" / "gambit.db") as store:
+        game = _find_game(store, settings.username, number) if number else None
+        if game is None:
+            since = tools.now - timedelta(days=settings.days)
+            network_error = _download(store, settings.username, since, tools)
+            game = _find_game(store, settings.username, number)
+            if network_error:
+                if game is None:
+                    raise CommandError(str(network_error))
+                _say(f"{network_error}. This is the latest game already downloaded.")
+        if game is None:
+            if number is None:
+                raise CommandError(f"No games found for {settings.username} in the last {settings.days} days.")
+            raise CommandError(
+                f"Game {number} is not among {settings.username}'s games of the last {settings.days} days. "
+                "For an older one, first run: gambit report --days N"
+            )
+        facts, failed = _facts(
+            [game], store, settings, tools, "Analysing the game. This takes about half a minute."
+        )
+    if failed:
+        raise CommandError(f"Could not analyse {game.id}: {failed[game.id]}")
+    if not facts:
+        raise CommandError(f"{game.id} is too short to analyse.")
+    sys.stdout.write(render_game(facts[0], all_moves))
+
+
+def _find_game(store: Store, username: str, number: str | None) -> Game | None:
+    """Return the stored game with this number, or the latest one."""
+    games = store.games(username, since=0)
+    if number is None:
+        return games[-1] if games else None
+    return next((game for game in games if game.id.rpartition("/")[2] == number), None)
+
+
+def _facts(
+    games: list[Game], store: Store, settings: Settings, tools: Tools, announcement: str
+) -> tuple[list[GameFacts], dict[str, str]]:
+    """Analyse what is new, after saying so with `announcement`. Return the facts, and the games that failed with the reasons."""
+    if not games:
+        return [], {}
+    path = find_stockfish(settings.stockfish, tools.root)
+    if path is None:
+        _say("No Stockfish found. Downloading it (81 MB) to engines/stockfish...")
+        path = tools.install(tools.root)
+    failed, key = _analyse(games, store, str(path), settings.workers, tools.engine_factory, announcement)
+    # Games that failed, or were too short to analyse, have no evaluations.
+    return [derive(game, evals) for game in games if (evals := store.evals(game.id, key))], failed
+
+
+def _download(store: Store, username: str, since: datetime, tools: Tools) -> NetworkError | None:
     """Store the games of each month that may have new ones. Return the error that stopped it, if any."""
     # Chess.com's monthly archives run on UTC.
-    now = now.astimezone(timezone.utc)
+    now = tools.now.astimezone(timezone.utc)
     months = [
         month
         for month in months_between(since.astimezone(timezone.utc), now)
@@ -142,7 +217,7 @@ def _download(store: Store, username: str, since: datetime, now: datetime, fetch
         _say("Downloading games from Chess.com...")
     for year, month in months:
         try:
-            records = fetch(username, year, month)
+            records = tools.fetch(username, year, month)
         except UnknownPlayer as error:
             raise CommandError(f"No Chess.com player named {username}") from error
         except NetworkError as error:
@@ -153,7 +228,7 @@ def _download(store: Store, username: str, since: datetime, now: datetime, fetch
     return None
 
 
-def _analyse(games, store: Store, path: str, workers: int, engine_factory) -> tuple[dict[str, str], str]:
+def _analyse(games, store: Store, path: str, workers: int, engine_factory, announcement: str) -> tuple[dict[str, str], str]:
     """Evaluate what is new. Return the failed games with reasons, and the key the evaluations are stored under."""
     names = []
     starts = itertools.count()
@@ -163,7 +238,7 @@ def _analyse(games, store: Store, path: str, workers: int, engine_factory) -> tu
         names.append(engine.name)
         # analyse_games starts one engine to learn its name; the next one is the first to analyse.
         if next(starts) == 1:
-            _say("Analysing your games. A first run can take half an hour. Ctrl-C keeps what is done.")
+            _say(announcement)
         return engine
 
     try:

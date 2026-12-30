@@ -170,8 +170,8 @@ def summarise(games: list[GameFacts]) -> Context:
         phases=[
             Phase(
                 phase,
-                _quality([m for g in games for m in _own_moves(g, g.moves) if m.phase == phase]),
-                _quality([m for g in games for m in _own_moves(g, g.opponent_moves) if m.phase == phase]),
+                quality([m for g in games for m in own_moves(g, g.moves) if m.phase == phase]),
+                quality([m for g in games for m in own_moves(g, g.opponent_moves) if m.phase == phase]),
             )
             for phase in ("opening", "middlegame", "endgame")
         ],
@@ -239,12 +239,12 @@ def _chances(moves: list[MoveFact]) -> list[tuple[str, str]]:
     return chances
 
 
-def _own_moves(facts: GameFacts, moves: list[MoveFact]) -> list[MoveFact]:
+def own_moves(facts: GameFacts, moves: list[MoveFact]) -> list[MoveFact]:
     """Leave out the moves of a named opening: they show memory, not skill."""
     return [move for move in moves if move.ply >= facts.opening.plies]
 
 
-def _quality(moves: list[MoveFact]) -> Quality:
+def quality(moves: list[MoveFact]) -> Quality:
     return Quality(
         mean(accuracy(m.loss) for m in moves) if moves else None,
         sum(m.loss >= MISTAKE for m in moves),

@@ -8,7 +8,7 @@ import chess.pgn
 
 from gambit_ai.chesscom import Game
 from gambit_ai.openings import Opening, find_opening
-from gambit_ai.scoring import MISTAKE, PIECE_VALUES, phase, win_chance
+from gambit_ai.scoring import MISTAKE, PIECE_VALUES, limit_cp, phase, win_chance
 from gambit_ai.store import PositionEval
 from gambit_ai.tactics import Cause, chance, diagnose
 
@@ -23,6 +23,7 @@ class MoveFact:
     best_uci: str
     win_before: float
     loss: float
+    cp_loss: int  # centipawns, counting at most 1000 for either side
     phase: str
     seconds_spent: float | None
     cause: Cause | None  # for mistakes only
@@ -80,6 +81,7 @@ def derive(game: Game, evals: list[PositionEval]) -> GameFacts:
                 best_uci=position.best,
                 win_before=win_before,
                 loss=loss,
+                cp_loss=0 if move == best else max(0, limit_cp(position.cp) + limit_cp(after.cp)),
                 phase=phase(board),
                 seconds_spent=seconds_spent,
                 cause=diagnose(board, move, position, after, taken) if loss >= MISTAKE else None,

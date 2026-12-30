@@ -34,6 +34,7 @@ def fact(**overrides):
         best_uci="e2e4",
         win_before=50.0,
         loss=0.0,
+        cp_loss=0,
         phase="opening",
         seconds_spent=20.0,
         cause=None,

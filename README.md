@@ -66,7 +66,16 @@ Run it from the project folder:
 The options `--days`, `--username`, `--time-class` and `--workers` override the config file, for example
 `.venv/bin/gambit report --days 7 --time-class rapid`.
 
-The first run analyses about 15 games a minute on a four-core laptop, so 180 days can take half an hour if you play a
+To look at one game, give its Chess.com link, or nothing for your latest game:
+
+```sh
+.venv/bin/gambit game https://www.chess.com/game/live/123456789
+```
+
+It shows what decided the game, a label for each move worth a look (inaccuracy, mistake or blunder), and how both players
+did in each phase. Add `--all-moves` for every move.
+
+The first run of the report analyses about 15 games a minute on a four-core laptop, so 180 days can take half an hour if you play a
 lot. For a quick first look, use `--days 30`. Later runs only analyse new games. You can stop with
 Ctrl-C and run the command again to carry on.
 
