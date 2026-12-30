@@ -36,6 +36,7 @@ from gambit_ai.patterns import (
     summarise,
 )
 from gambit_ai.scoring import LAST_OPENING_MOVE
+from gambit_ai.themes import BREAKS, CENTRE, KING, LOOSE, MATES, Theme, find_themes
 from gambit_ai.wording import (
     ACTIONS,
     LESSONS,
@@ -51,6 +52,7 @@ from gambit_ai.wording import (
 
 FINDINGS = 3
 RESIGNATIONS_SHOWN = 3
+THEMES_SHOWN = 3
 MIN_MOVES = 300  # in a phase, before judging it
 
 INTRO = (
@@ -93,6 +95,20 @@ HINTS = {
     "trapped piece": "A piece with nowhere to go",
     "removing the defender": "A piece that guards another",
 }
+MEANINGS = {
+    "Forks": "One move attacks two things at once.",
+    "Skewers": "A piece is attacked and has to move, and the one behind it is lost.",
+    "Pins": "A piece cannot move without losing the one behind it.",
+    "Discovered attacks": "A piece moves away and opens a line for another.",
+    "Trapped pieces": "A piece is attacked and has nowhere safe to go.",
+    "Removing the defender": "The piece that guards another is taken or driven away.",
+    "Pawn promotion": "A pawn gets through and becomes a queen.",
+    LOOSE: "A piece can be taken for nothing, or for less than it is worth.",
+    MATES: "The king can be checkmated by force.",
+    BREAKS: "A pawn move attacks an enemy pawn, to open lines or free your pieces.",
+    CENTRE: "The better move was to push the d-pawn or e-pawn.",
+    KING: "With few pieces left, a king move was wrong, or a king move was the better one.",
+}
 CAUSE_HINTS = {
     "missed_mate": "There is a forced checkmate",
     "missed_material": "Something can be taken",
@@ -117,6 +133,7 @@ def render(games: list[GameFacts], days: int, notices: list[str], username: str,
             *notes,
             *_learn(find_points(games, context, ranked, chances, leaks)),
             *_patterns(ranked, rare, find_pawns(games), context, len(games)),
+            *_themes(find_themes(games)),
             *_practice(pick_practice(games)),
             *_chances(chances),
             *_openings(context, len(games)),
@@ -325,6 +342,56 @@ def _theme(pattern: Pattern) -> str | None:
     if pattern.key == "missed_tactic" and pattern.tactics and pattern.tactics[0][1] >= MIN_OCCURRENCES:
         return THEMES[pattern.tactics[0][0]]
     return ACTIONS[pattern.key][1]
+
+
+def _themes(themes: list[Theme]) -> list[str]:
+    if not themes:
+        return []
+    shown, others = themes[:THEMES_SHOWN], themes[THEMES_SHOWN:]
+    blocks = [
+        "## Themes to study",
+        "The ideas behind your mistakes, the costliest first. Look them up by name in books, videos or puzzles. "
+        "Only mistakes with a clear theme are counted.",
+        *[_theme_to_study(theme) for theme in shown],
+    ]
+    if others:
+        names = ", ".join(f"{theme.name[0].lower()}{theme.name[1:]} ({_cases(theme)} times)" for theme in others)
+        blocks.append(f"Also seen often: {names}.")
+    return [
+        *blocks,
+        "**One way to divide the study**, a part per week:\n\n"
+        "1. Recognise it in the positions above.\n"
+        "2. Go through the opening lines you play, and look for where it comes up.\n"
+        "3. Look at it from the other side: when can your opponent do it to you?\n"
+        "4. Mix it with other positions, and look for it in your newest games.",
+    ]
+
+
+def _cases(theme: Theme) -> int:
+    return theme.missed + theme.allowed
+
+
+def _theme_to_study(theme: Theme) -> str:
+    parts = [f"missed this {count_times(theme.missed)}"] if theme.missed else []
+    if theme.allowed:
+        parts.append(f"allowed it {count_times(theme.allowed)}")
+    if theme.name in (CENTRE, KING):
+        parts = [f"made such a mistake {count_times(_cases(theme))}"]
+    text = (
+        f"**{theme.name}.** {MEANINGS[theme.name]} You {' and '.join(parts)}. "
+        f"Your opponents: {theme.opponents} time{'' if theme.opponents == 1 else 's'} in all."
+    )
+    if theme.opening:
+        name, colour = theme.opening
+        text += (
+            f" It stands out in your {name} ({colour}): it came up in {theme.opening_games} of those "
+            f"{theme.opening_played} games."
+        )
+    positions = ", ".join(
+        f"[move {move.move_number}]({board_link(move.fen, move.game.player_is_white)}) ([game]({move.game.id}))"
+        for move in theme.examples
+    )
+    return f"{text} Your positions: {positions}."
 
 
 def _practice(moves: list[MoveFact]) -> list[str]:

@@ -474,3 +474,30 @@ def test_openings_say_what_a_move_costs_at_each_stage():
 @pytest.mark.parametrize("few", ["known", "early", "middlegame"])
 def test_the_cost_of_a_move_needs_enough_moves_at_each_stage(few):
     assert "On average, one of your moves" not in report(*stages(**{few: 299}))
+
+
+def test_themes_to_study():
+    fork = [facts(*causes("missed_tactic", 1, tactic="fork"), number=n) for n in range(1, 11)]
+    text = render(fork, 180, [], "sample", "all")
+    section = text.split("## Themes to study\n")[1].split("\n## ")[0]
+    assert "**Forks.**" in section
+    assert "You missed this 10 times." in section
+    assert "Your opponents: 0 times" in section
+    assert section.count("https://lichess.org/editor/") == 3
+    assert "Recognise it" in section and "other side" in section
+
+
+def test_only_three_themes_are_shown_and_the_rest_are_named():
+    kinds = [("missed_tactic", "fork", 40), ("missed_break", None, 30), ("hanging", None, 20), ("missed_mate", None, 12)]
+    games = [
+        facts(*causes(key, 1, loss=loss, tactic=tactic), number=100 * k + n)
+        for k, (key, tactic, loss) in enumerate(kinds) for n in range(10)
+    ]
+    section = render(games, 180, [], "sample", "all").split("## Themes to study\n")[1].split("\n## ")[0]
+    assert section.index("**Forks.**") < section.index("**Pawn breaks.**") < section.index("**Loose pieces.**")
+    assert "**Checkmate patterns.**" not in section
+    assert "Also seen often: checkmate patterns (10 times)." in section
+
+
+def test_no_themes_section_without_a_theme():
+    assert "Themes to study" not in render([facts(*hanging(3))], 180, [], "sample", "all")

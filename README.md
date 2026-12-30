@@ -30,6 +30,8 @@ what to work on:
 - **The three kinds of mistake that cost you most**, each with examples and one thing to do about it. It counts how
   often your opponents make the same mistakes, so you can see what is really a weakness. A table below them counts the
   other kinds, and the single pawns you lost or could have won.
+- **Themes to study**: up to three ideas behind your mistakes, such as loose pieces, forks or pawn breaks, with positions
+  from your games. The names are the usual ones, so you can look them up and find puzzles or lessons for them.
 - **Positions to try**: wins you missed in your own games, with a hint and a link to the board.
 - **Tactics**: how many chances you found, from hanging pieces and forks to forced mates.
 - **Openings**: how each one scores, how often you were ahead, level or behind after 10 moves, the kind of

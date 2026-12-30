@@ -1,0 +1,103 @@
+"""Name the themes behind a player's mistakes: ideas that can be looked up and studied."""
+
+import math
+import re
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+
+from gambit_ai.facts import GameFacts, MoveFact
+from gambit_ai.patterns import EXAMPLES, MIN_OCCURRENCES, OPENING_GAMES, worst_per_game
+
+MIN_CASES = 10  # fewer than this in half a year is no reason to study something
+LUCK = 0.001  # strict, because every theme is compared in every opening
+
+TACTICS = {
+    "fork": "Forks",
+    "skewer": "Skewers",
+    "pin": "Pins",
+    "discovered attack": "Discovered attacks",
+    "trapped piece": "Trapped pieces",
+    "removing the defender": "Removing the defender",
+    "promotion": "Pawn promotion",
+}
+LOOSE, MATES, BREAKS = "Loose pieces", "Checkmate patterns", "Pawn breaks"
+CENTRE, KING = "Centre pawn pushes", "King play in the endgame"
+CAUSES = {
+    "hanging": LOOSE,
+    "missed_material": LOOSE,
+    "missed_mate": MATES,
+    "allowed_mate": MATES,
+    "missed_break": BREAKS,
+}
+QUIET = {"pawn", "no_material"}  # mistakes for which the report has no cause
+CENTRE_PUSH = re.compile("[de][1-8]")  # captures have an x after the first letter
+
+
+@dataclass(frozen=True)
+class Theme:
+    name: str
+    missed: int
+    allowed: int  # what the player's move let the opponent do
+    games: int
+    opponents: int
+    examples: list[MoveFact]  # the costliest, from different games
+    opening: tuple[str, str] | None  # its name and the player's colour, if the theme stands out there
+    opening_games: int  # with the theme
+    opening_played: int
+
+
+def find_themes(games: list[GameFacts]) -> list[Theme]:
+    """Return the themes that come up often enough to study, the costliest first."""
+    cases, opponents = defaultdict(list), Counter()
+    for facts in games:
+        for move in facts.moves:
+            if name := theme_of(move):
+                cases[name].append((facts, move))
+        opponents.update(name for move in facts.opponent_moves if (name := theme_of(move)))
+    themes = []
+    for name, found in cases.items():
+        seen = {facts.game.id for facts, _ in found}
+        if len(found) < MIN_CASES or len(seen) < MIN_OCCURRENCES:
+            continue
+        allowed = sum(move.cause.key in ("hanging", "allowed_tactic", "allowed_mate") for _, move in found)
+        examples = worst_per_game(games, lambda move: theme_of(move) == name)[:EXAMPLES]
+        theme = Theme(name, len(found) - allowed, allowed, len(seen), opponents[name], examples, *_opening(games, seen))
+        themes.append((sum(move.loss for _, move in found), theme))
+    themes.sort(key=lambda pair: pair[0], reverse=True)
+    return [theme for _, theme in themes]
+
+
+def theme_of(move: MoveFact) -> str | None:
+    """Name the theme of a mistake, or return None if it has none that is certain."""
+    if not move.cause:
+        return None
+    if move.cause.tactic:
+        return TACTICS.get(move.cause.tactic)
+    if move.cause.key in QUIET:
+        if move.phase == "endgame":
+            return KING if "K" in (move.best[0], move.played[0]) else None
+        return CENTRE if CENTRE_PUSH.match(move.best) else None
+    return CAUSES.get(move.cause.key)
+
+
+def _opening(games: list[GameFacts], seen: set[str]) -> tuple[tuple[str, str] | None, int, int]:
+    """Return the opening in which the theme comes up more often than elsewhere, beyond luck."""
+    played = defaultdict(set)
+    for facts in games:
+        if facts.opening:
+            played[facts.opening.family, "White" if facts.game.player_is_white else "Black"].add(facts.game.id)
+    best, least = (None, 0, 0), LUCK
+    for opening, ids in played.items():
+        with_theme, elsewhere = len(ids & seen), len(games) - len(ids)
+        if len(ids) < OPENING_GAMES or with_theme < MIN_OCCURRENCES or not elsewhere:
+            continue
+        luck = _at_least(with_theme, len(ids), len(seen), len(games))
+        if luck < least:
+            best, least = (opening, with_theme, len(ids)), luck
+    return best
+
+
+def _at_least(hits: int, drawn: int, marked: int, total: int) -> float:
+    """Return the chance of `hits` or more marked games among `drawn` ones picked at random from `total`."""
+    ways = sum(math.comb(marked, k) * math.comb(total - marked, drawn - k) for k in range(hits, min(drawn, marked) + 1))
+    return ways / math.comb(total, drawn)
