@@ -19,7 +19,7 @@ Other open-source tools already find tactical mistakes, thrown wins and clock tr
 |---|---|---|
 | 0.1 Report (done) | See your costliest patterns, with links to your games | The player agrees the top three ring true |
 | 0.2 Diagnosis | Get a named cause for most of your mistakes, not only the simplest ones | Most mistakes have a cause, and hand checks confirm the causes are right |
-| 0.3 Structure | See which pawn breaks and structures you handle badly, compared with those you get right | It shows something Chess.com's review does not |
+| 0.3 Openings and structure | See your most played lines, the opening mistakes you repeat, and the pawn breaks and structures you handle badly | It shows something Chess.com's review does not |
 | 0.4 Study plan | Get one weekly focus: puzzles, a line or opening, and model games | It has been used for two or three weeks |
 | 0.5 Progress | See whether a weakness is shrinking or the change is just luck | It gives a clear answer on real games |
 | 0.6 Coach | Ask Claude about your findings; specialist coaches come later | It explains better than the report alone |
