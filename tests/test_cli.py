@@ -420,3 +420,21 @@ def test_asyncio_warnings_are_not_shown(root, chesscom, monkeypatch):
     run(root, chesscom)
 
     assert not logger.isEnabledFor(logging.WARNING)
+
+
+def test_no_command_shows_the_help(capsys):
+    main([])
+    captured = capsys.readouterr()
+    assert "Find the recurring weaknesses" in captured.out + captured.err
+
+
+def test_report_help_lists_the_options(capsys):
+    assert main(["report", "--help"]) == 0
+    text = capsys.readouterr().out
+    for option in ("--days", "--username", "--time-class", "--workers"):
+        assert option in text
+
+
+def test_wrong_option_is_a_usage_error(root, capsys):
+    assert main(["report", "--days", "soon"], root=root) == 2
+    assert "Traceback" not in capsys.readouterr().err

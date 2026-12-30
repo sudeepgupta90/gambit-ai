@@ -1,14 +1,15 @@
 """The `gambit` command."""
 
-import argparse
 import itertools
 import logging
 import sqlite3
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Annotated
 
 import chess.engine
+import typer
 
 from gambit_ai.analysis import MIN_PLIES, Engine, analyse_games, ply_count, settings_key
 from gambit_ai.chesscom import NetworkError, UnknownPlayer, fetch_month, months_between, parse_game
@@ -17,6 +18,10 @@ from gambit_ai.facts import derive
 from gambit_ai.report import render
 from gambit_ai.stockfish import EngineSetupError, find_stockfish, install_stockfish
 from gambit_ai.store import Store
+
+
+# The callback below keeps "report" a subcommand while it is the only one.
+app = typer.Typer(no_args_is_help=True, add_completion=False)
 
 
 class CommandError(Exception):
@@ -36,14 +41,43 @@ def main(
     `root` is the project folder, by default the current one. `now` is a
     timezone-aware datetime, by default the current time.
     """
-    args = vars(_parser().parse_args(argv))
-    del args["command"]
     root = Path.cwd() if root is None else root
     now = datetime.now(timezone.utc) if now is None else now
+
+    def run_report(options: dict) -> int:
+        return _run(options, root, now, fetch, engine_factory, install)
+
+    try:
+        app(args=argv, prog_name="gambit", obj=run_report)
+    except SystemExit as exit:  # how Typer ends every command
+        return exit.code
+    return 0
+
+
+@app.callback()
+def _gambit() -> None:
+    """Find the recurring weaknesses in your chess games."""
+
+
+@app.command("report")
+def _report_command(
+    context: typer.Context,
+    days: Annotated[int | None, typer.Option(help="How far back to look (default: 30).")] = None,
+    username: Annotated[str | None, typer.Option(help="Your Chess.com username.")] = None,
+    time_class: Annotated[str | None, typer.Option(help="rapid, blitz, bullet, daily or all (default: all).")] = None,
+    workers: Annotated[int | None, typer.Option(help="Games analysed at once (default: 4).")] = None,
+) -> None:
+    """Report on your recent games. Options override data/config.toml."""
+    options = {"days": days, "username": username, "time_class": time_class, "workers": workers}
+    raise typer.Exit(context.obj(options))
+
+
+def _run(options: dict, root: Path, now: datetime, fetch, engine_factory, install) -> int:
+    """Make the report and return the exit code, with one line on stderr if it fails."""
     # Ctrl-C also reaches Stockfish, and asyncio then warns about a process that is already gone.
     logging.getLogger("asyncio").setLevel(logging.ERROR)
     try:
-        _report(load_settings(root, args), root, now, fetch, engine_factory, install)
+        _report(load_settings(root, options), root, now, fetch, engine_factory, install)
     except KeyboardInterrupt:
         if sys.stderr.isatty():
             _say("")  # leave the progress line
@@ -56,21 +90,6 @@ def main(
         _say(" ".join(f"Could not use the files in {root / 'data'} (gambit.db, reports): {error}".split()))
         return 1
     return 0
-
-
-def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="gambit", description="Find the recurring weaknesses in your chess games.")
-    commands = parser.add_subparsers(dest="command", required=True)
-    report = commands.add_parser(
-        "report",
-        help="report on your recent games",
-        description="Report on your recent games. Options override data/config.toml.",
-    )
-    report.add_argument("--days", type=int, metavar="N", help="how far back to look (default: 30)")
-    report.add_argument("--username", metavar="NAME", help="your Chess.com username")
-    report.add_argument("--time-class", metavar="CLASS", help="rapid, blitz, bullet, daily or all (default: all)")
-    report.add_argument("--workers", type=int, metavar="N", help="games analysed at once (default: 4)")
-    return parser
 
 
 def _report(settings: Settings, root: Path, now: datetime, fetch, engine_factory, install) -> None:
