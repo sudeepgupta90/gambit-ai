@@ -114,8 +114,9 @@ a position you could still play), a label for each move worth a look (inaccuracy
 by 5, 10 or 15 points, as on Lichess), and how both players did in each phase. Add `--all-moves` for every move.
 
 The first run of the report or the plan analyses about 15 games a minute on a four-core laptop, so 180 days can take
-half an hour if you play a lot. For a quick first look, use `--days 30`. Later runs only analyse new games. You can stop
-with Ctrl-C and run the command again to carry on.
+half an hour if you play a lot. It starts with your newest games, and after 40 of them, a few minutes in, the report
+saves a first look that you can already read. Later runs only analyse new games. You can stop with Ctrl-C and run the
+command again to carry on.
 
 ## Stockfish
 

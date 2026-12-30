@@ -6,10 +6,12 @@ from datetime import datetime, timedelta, timezone
 import chess.engine
 import pytest
 
+from gambit_ai.analysis import settings_key
 from gambit_ai.chesscom import NetworkError, UnknownPlayer
 from gambit_ai.cli import main
 from gambit_ai.focus import Focus
 from gambit_ai.stockfish import EngineSetupError
+from gambit_ai.store import Store
 
 NOW = datetime(2026, 12, 30, 12, tzinfo=timezone.utc)
 PGN = "1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. c3 Nf6 5. d3 d6 6. O-O O-O 1-0"
@@ -801,3 +803,68 @@ def test_progress_help_lists_the_options(capsys):
     text = capsys.readouterr().out
     for option in ("--days", "--username", "--time-class", "--workers"):
         assert option in text
+
+
+def many(record, count):
+    """Games that ended an hour apart, the first of them last of all."""
+    return FakeChessCom({(2026, 12): [record(n, ended=NOW - timedelta(hours=n)) for n in range(1, count + 1)]})
+
+
+def run_with_first_look(root, fetch):
+    """Run the report with an engine that waits after 40 games until the first look is saved, and return that."""
+    looks = []
+
+    def wait(board):
+        if len(engines.started) != 42 or looks:  # one engine to learn the name, then one for each game
+            return
+        for _ in range(1000):
+            if report_path(root).exists() and "first look" in (text := report_path(root).read_text()):
+                looks.append(text)
+                return
+            time.sleep(0.01)
+
+    engines = FakeEngines(on_evaluate=wait)
+    assert run(root, fetch, engines, args=["--workers", "1"]) == 0
+    [look] = looks
+    return look
+
+
+def test_a_long_first_run_saves_a_first_look(root, record, capsys):
+    look = run_with_first_look(root, many(record, 80))
+
+    assert look.startswith("# Chess report for alice")
+    assert "40 games," in look
+    assert "first look at 40 games, starting with your newest. Another 40 are still being analysed" in look
+    out, err = capsys.readouterr()
+    assert f"First look saved to {report_path(root)}" in err
+    assert out == report_path(root).read_text()  # the full report has replaced it
+    assert "80 games," in out and "first look" not in out
+
+
+def test_the_newest_games_are_analysed_first(root, record):
+    def stop(board):
+        if engines.evaluations > 30:
+            raise KeyboardInterrupt
+
+    engines = FakeEngines(on_evaluate=stop)
+    assert run(root, many(record, 5), engines, args=["--workers", "1"]) == 130
+
+    with Store(root / "data" / "gambit.db") as store:
+        done = [n for n in range(1, 6) if store.evals(f"https://www.chess.com/game/live/{n}", settings_key("Fake 1"))]
+    assert done and done == list(range(1, len(done) + 1)) and len(done) < 5
+
+
+@pytest.mark.parametrize("command", ["plan", "progress"])
+def test_only_the_report_has_a_first_look(root, record, capsys, command):
+    main([command], root=root, fetch=many(record, 80), engine_factory=FakeEngines(), now=NOW)
+    assert "First look" not in capsys.readouterr().err
+
+
+def test_a_short_run_has_no_first_look(root, record, capsys):
+    assert run(root, many(record, 79)) == 0
+    assert "First look" not in capsys.readouterr().err
+
+
+def test_a_first_look_counts_the_games_analysed_before(root, record, capsys):
+    assert run(root, FakeChessCom({(2026, 12): [record(200, ended=NOW - timedelta(days=9))]})) == 0
+    assert "41 games," in run_with_first_look(root, many(record, 80))

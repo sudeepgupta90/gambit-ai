@@ -26,8 +26,10 @@ from gambit_ai.report import render
 from gambit_ai.stockfish import EngineSetupError, find_stockfish, install_stockfish
 from gambit_ai.store import Store
 from gambit_ai.week import find, this_week
+from gambit_ai.wording import count_games
 
 FAILURES_SHOWN = 5
+FIRST_LOOK = 40  # games, a few minutes of analysis; only worth it if as many are left
 FIRST_RUN = "Analysing your games. A first run can take half an hour. Ctrl-C keeps what is done."
 ADDRESS = re.compile(r"(?:https?://)?(?:[\w-]+\.)*chess\.com(/.*)", re.IGNORECASE)
 
@@ -36,6 +38,8 @@ Days = Annotated[int | None, typer.Option(help="How far back to look (default: 1
 Username = Annotated[str | None, typer.Option(help="Your Chess.com username.")]
 TimeClass = Annotated[str | None, typer.Option(help="rapid, blitz, bullet, daily or all (default: all).")]
 Workers = Annotated[int | None, typer.Option(help="Games analysed at once (default: 4).")]
+
+FirstLook = Callable[[list[GameFacts], int], None]  # gets the facts so far, and how many games are left
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
 
@@ -159,10 +163,19 @@ def _run(command, options: dict, args: tuple, tools: Tools) -> int:
 
 
 def _report(settings: Settings, tools: Tools) -> None:
-    facts, notices = _recent_facts(settings, tools, "report")
-    text = render(facts, settings.days, notices, settings.username, settings.time_class)
     name = f"{_today(tools)}-{settings.username.lower()}-{settings.time_class}-{settings.days}-days.md"
-    _publish(text, tools.root / "data" / "reports" / name, "Report")
+    path = tools.root / "data" / "reports" / name
+
+    def first_look(facts: list[GameFacts], left: int) -> None:
+        notice = (
+            f"This is a first look at {count_games(len(facts))}, starting with your newest. Another {left} are still being "
+            "analysed, and the full report will replace this one."
+        )
+        _save(render(facts, settings.days, [notice], settings.username, settings.time_class), path)
+        _say(f"\nFirst look saved to {path}. The full report will replace it.")
+
+    facts, notices = _recent_facts(settings, tools, "report", first_look=first_look)
+    _publish(render(facts, settings.days, notices, settings.username, settings.time_class), path, "Report")
 
 
 def _plan(settings: Settings, tools: Tools, new: bool) -> None:
@@ -201,11 +214,11 @@ def _week_file(settings: Settings, tools: Tools) -> Path:
 
 
 def _recent_facts(
-    settings: Settings, tools: Tools, output: str, since: datetime | None = None
+    settings: Settings, tools: Tools, output: str, since: datetime | None = None, first_look: FirstLook | None = None
 ) -> tuple[list[GameFacts], list[str]]:
     """Download and analyse the games since then, by default those of the last `settings.days` days.
 
-    Return the facts, and what the reader of the `output` must know.
+    Return the facts, and what the reader of the `output` must know. A long run calls `first_look` on the way.
     """
     since = since or tools.now - timedelta(days=settings.days)
     notices = []
@@ -216,7 +229,7 @@ def _recent_facts(
                 raise CommandError(str(network_error))
             notices.append(f"{network_error}. Some games may be missing.")
         games = store.games(settings.username, int(since.timestamp()), settings.time_class)
-        facts, failed = _facts(games, store, settings, tools, FIRST_RUN)
+        facts, failed = _facts(games, store, settings, tools, FIRST_RUN, first_look)
     if failed:
         for game_id, reason in list(failed.items())[:FAILURES_SHOWN]:
             _say(f"Could not analyse {game_id}: {reason}")
@@ -229,10 +242,14 @@ def _today(tools: Tools) -> date:
     return tools.now.astimezone().date()
 
 
-def _publish(text: str, path: Path, name: str) -> None:
-    """Save the text, print it, and say where it is."""
+def _save(text: str, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
+
+
+def _publish(text: str, path: Path, name: str) -> None:
+    """Save the text, print it, and say where it is."""
+    _save(text, path)
     sys.stdout.write(text)
     _say(f"{name} saved to {path}")
 
@@ -294,7 +311,12 @@ def _find_game(store: Store, username: str, number: str | None, kind: str | None
 
 
 def _facts(
-    games: list[Game], store: Store, settings: Settings, tools: Tools, announcement: str
+    games: list[Game],
+    store: Store,
+    settings: Settings,
+    tools: Tools,
+    announcement: str,
+    first_look: FirstLook | None = None,
 ) -> tuple[list[GameFacts], dict[str, str]]:
     """Analyse what is new, after saying so with `announcement`. Return the facts, and the games that failed with the reasons."""
     if not games:
@@ -303,9 +325,18 @@ def _facts(
     if path is None:
         _say("No Stockfish found. Downloading it (81 MB) to engines/stockfish...")
         path = tools.install(tools.root)
-    failed, key = _analyse(games, store, str(path), settings.workers, tools.engine_factory, announcement)
-    # Games that failed, or were too short to analyse, have no evaluations.
-    return [derive(game, evals) for game in games if (evals := store.evals(game.id, key))], failed
+
+    def derived(key: str) -> list[GameFacts]:
+        # Games that failed, or were too short to analyse, have no evaluations.
+        return [derive(game, evals) for game in games if (evals := store.evals(game.id, key))]
+
+    def progress(done: int, total: int, key: str) -> None:
+        _progress(done, total)
+        if first_look and done == FIRST_LOOK and total >= 2 * FIRST_LOOK:
+            first_look(derived(key), total - done)
+
+    failed, key = _analyse(games, store, str(path), settings.workers, tools.engine_factory, announcement, progress)
+    return derived(key), failed
 
 
 def _download(store: Store, username: str, since: datetime, tools: Tools) -> NetworkError | None:
@@ -332,8 +363,8 @@ def _download(store: Store, username: str, since: datetime, tools: Tools) -> Net
     return None
 
 
-def _analyse(games, store: Store, path: str, workers: int, engine_factory, announcement: str) -> tuple[dict[str, str], str]:
-    """Evaluate what is new. Return the failed games with reasons, and the key the evaluations are stored under."""
+def _analyse(games, store: Store, path: str, workers: int, engine_factory, announcement: str, progress) -> tuple[dict[str, str], str]:
+    """Evaluate what is new, the newest first. Return the failed games with reasons, and the key the evaluations are stored under."""
     names = []
     starts = itertools.count()
 
@@ -346,7 +377,9 @@ def _analyse(games, store: Store, path: str, workers: int, engine_factory, annou
         return engine
 
     try:
-        failed = analyse_games(games, store, path, workers, _progress, start_engine)
+        failed = analyse_games(
+            games[::-1], store, path, workers, lambda done, total: progress(done, total, settings_key(names[0])), start_engine
+        )
     except (OSError, chess.engine.EngineError) as error:
         raise CommandError(f"Could not run Stockfish at {path}: {error}") from error
     return failed, settings_key(names[0])
