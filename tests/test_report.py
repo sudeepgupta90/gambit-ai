@@ -2,6 +2,8 @@ from datetime import datetime
 
 from gambit_ai.chesscom import Game
 from gambit_ai.facts import GameFacts, MoveFact
+from gambit_ai.openings import Opening
+from gambit_ai.patterns import TITLES
 from gambit_ai.report import render
 from gambit_ai.tactics import Cause
 
@@ -41,18 +43,25 @@ def fact(**overrides):
         seconds_spent=20.0,
         cause=None,
         chance=None,
+        mate_kept=False,
+        fen="r3k3/8/8/1N6/8/8/8/6K1 w - - 0 14",
     )
     return MoveFact(**fields | overrides)
 
 
 def facts(*moves, opponent=(), number=1, final_win_chance=50.0, **game_overrides):
     return GameFacts(
-        game(number, **game_overrides), list(moves), list(opponent), final_win_chance, players_turn=False
+        game(number, **game_overrides), list(moves), list(opponent), final_win_chance, False,
+        Opening("Italian Game", None, 5),
     )
 
 
 def hanging(count, loss=12.4):
     return [fact(loss=loss, cause=Cause("hanging")) for _ in range(count)]
+
+
+def causes(key, count, loss=12.0, tactic=None):
+    return [fact(loss=loss, cause=Cause(key, tactic)) for _ in range(count)]
 
 
 def report(*games, notices=()):
@@ -79,7 +88,7 @@ def test_example_line():
 
 def test_win_chance_is_explained_before_it_is_used():
     text = report(facts(*hanging(5)))
-    assert text.lower().index("win chance is") == text.lower().index("win chance")
+    assert text.index("Win chance is") < text.index("win-chance points")
 
 
 def test_pattern_compares_the_player_with_the_opponents():
@@ -111,16 +120,53 @@ def test_pattern_shows_average_loss_per_game():
     assert "costs you 30 win-chance points per game" in text
 
 
-def test_time_caveat_is_present():
-    text = report(facts(*hanging(5)))
-    assert "Fast moves are often the easy ones, so this shows a link, not a cause." in text
+def test_only_the_three_costliest_causes_get_a_section():
+    text = report(facts(
+        *causes("hanging", 5, 50.0), *causes("missed_tactic", 5, 40.0),
+        *causes("allowed_tactic", 5, 30.0), *causes("missed_break", 7, 11.0),
+    ))
+    assert text.index("### 1. Left material") < text.index("### 2. Missed a tactic") < text.index("### 3. Allowed")
+    assert "### 4" not in text
+    assert "| Missed pawn break | 7 | 0 | 77 |" in text
+
+
+def test_each_finding_says_what_to_do():
+    text = report(facts(*causes("hanging", 5)))
+    assert "**Do this:** Before each move, ask what your opponent can take." in text
+    assert "https://lichess.org/training/hangingPiece" in text
+
+
+def test_practice_follows_the_most_common_kind_of_tactic():
+    assert "https://lichess.org/training/skewer" in report(facts(*causes("missed_tactic", 5, tactic="skewer")))
+    text = report(facts(*causes("missed_tactic", 4, tactic="skewer"), *causes("missed_tactic", 9)))
+    assert "training/skewer" not in text
+
+
+def test_every_cause_has_a_meaning_and_an_action():
+    for key in TITLES:
+        assert "**Do this:**" in report(facts(*causes(key, 5)))
+
+
+def test_try_these_shows_the_board_without_the_answer():
+    text = report(facts(*causes("missed_tactic", 1, tactic="fork")))
+    section = text[text.index("## Try these"):].split("\n## ")[0]
+    assert (
+        "| 14, White | [Board](https://lichess.org/editor/r3k3/8/8/1N6/8/8/8/6K1_w_-_-_0_14?color=white) "
+        "| Two targets at once | [Game](https://www.chess.com/game/live/1) |"
+    ) in section
+    assert "d5" not in section.replace("game/live", "")
+
+
+def test_black_gets_the_board_from_blacks_side():
+    move = fact(loss=12.0, cause=Cause("missed_mate"), game=game(player_is_white=False), fen="8/8/8/8/8/8/8/8 b - - 0 9")
+    text = report(facts(move, player_is_white=False))
+    assert "| 14, Black |" in text and "_b_-_-_0_9?color=black" in text
 
 
 def test_rare_patterns_are_named():
     text = report(facts(*hanging(4)))
     assert "Nothing repeated often enough to rank" in text
-    assert "Too few to rank:" in text
-    assert "Left material hanging" in text
+    assert "| Left material hanging | 4 | 0 |" in text
 
 
 def test_notices_come_first():
@@ -138,49 +184,59 @@ def test_no_games_keeps_notices():
     assert "Network down" in render([], 30, ["Network down."], "Alice", "all")
 
 
-def test_no_clock_data():
-    text = report(facts(fact(seconds_spent=None)))
-    assert "## Mistakes by time" not in text
-    assert "Fast moves" not in text
-
-
 def test_sections_with_nothing_to_say_are_left_out():
     text = report(facts(fact(), player_result="resigned", final_win_chance=10.0))
-    for heading in ("Winning positions", "Early resignations", "Openings"):
+    for heading in ("winning position", "resigned early", "Try these", "## Openings", "## Tactics"):
         assert heading not in text
 
 
-def test_empty_phases_and_time_buckets_are_left_out():
-    text = report(facts(fact(loss=10.0), fact()))
-    assert "- Middlegame: 50% (1 of 2 moves)" in text
-    assert "- 15 to 30 s: 50% (1 of 2 moves)" in text
-    assert "Endgame" not in text
-    assert "under 5 s" not in text
+def test_phases_compare_with_the_opponents():
+    text = report(facts(*[fact(ply=30)] * 299, fact(ply=31, loss=20.0), opponent=[fact(ply=32)] * 300))
+    assert "| Middlegame | 100 | 100 | 0% | 0% |" in text  # 1 mistake in 300 moves
+    assert "Endgame" not in text.split("*How to read")[0]
+
+
+def test_phases_with_few_moves_are_not_judged():
+    assert "| Middlegame | too few moves to judge | | | |" in report(facts(fact(ply=30)))
+
+
+def test_colours():
+    lost = dict(player_result="resigned")
+    even = [facts(), facts(**lost), facts(player_is_white=False), facts(player_is_white=False, **lost)]
+    text = report(*even)
+    assert "| White | 2 | 50%" in text and "| Black | 2 | 50%" in text
+    assert "No clear difference between the colours." in text
+
+    text = report(*[facts()] * 30, *[facts(player_is_white=False, **lost)] * 30)
+    assert "You score clearly better as White." in text
+    assert "Black" not in report(facts()).split("*How to read")[0].split("## Your games")[1]
 
 
 def test_winning_positions():
     text = report(facts(fact(win_before=85.0), player_result="agreed"), facts(fact(win_before=90.0)))
-    assert "## Winning positions not won" in text
-    assert "that you did not win: 1 of 2." in text
+    assert "You reached a winning position in 2 games and did not win 1 of them." in text
 
 
-def test_early_resignations_show_five_and_count_the_rest():
+def test_early_resignations_show_three():
     games = [
         facts(number=n, player_result="resigned", final_win_chance=40.0 + n) for n in range(1, 8)
     ]
     text = report(*games)
-    assert "[15 Dec 2026](https://www.chess.com/game/live/7): win chance 47%" in text
-    assert text.count("](https://www.chess.com/game/live/") == 5
-    assert "live/2)" not in text
-    assert "And 2 more." in text
+    assert "You resigned early in 7 of the 7 games you resigned" in text
+    assert "[15 Dec 2026](https://www.chess.com/game/live/7) (47%)" in text
+    assert text.count("](https://www.chess.com/game/live/") == 3
 
 
 def test_openings():
     games = [facts() for _ in range(10)]
-    assert "- Italian Game as White: 10 games, score 100%, win chance at move 11: -" in report(*games)
+    assert "| Italian Game (White) | 10 | 100% ±18 | - | - |" in report(*games)
 
-    games[0] = facts(fact(move_number=11, win_before=54.4))
-    assert "win chance at move 11: 54%" in report(*games)
+    games[0] = facts(fact(move_number=11, loss=10.0), fact(move_number=13, win_before=54.4))
+    assert "| Italian Game (White) | 10 | 100% ±18 | 54% | 100% |" in report(*games)
+
+
+def test_accuracy_is_labelled():
+    assert "cannot be compared with Chess.com's" in report(facts(fact()))
 
 
 def test_hanging_is_about_material_won_not_who_is_ahead():

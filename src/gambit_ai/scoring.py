@@ -17,6 +17,12 @@ def win_chance(cp: int) -> float:
     return 100 / (1 + math.exp(-0.00368208 * cp))
 
 
+def accuracy(loss: float) -> float:
+    """Lichess's accuracy of a move, from 0 to 100, given the win chance it lost."""
+    # The last 1 allows for engine uncertainty, as in Lichess's own code.
+    return max(0.0, min(100.0, 103.1668 * math.exp(-0.04354 * loss) - 3.1669 + 1))
+
+
 def is_pawn_break(board: chess.Board, move: chess.Move) -> bool:
     """Quiet pawn move that ends up attacking an enemy pawn."""
     if board.piece_type_at(move.from_square) != chess.PAWN or board.is_capture(move):

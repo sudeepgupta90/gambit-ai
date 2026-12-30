@@ -1,12 +1,13 @@
 """Find the patterns that repeat across games."""
 
+import math
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from itertools import groupby
 from statistics import mean
 
 from gambit_ai.facts import GameFacts, MoveFact
-from gambit_ai.scoring import MISTAKE
+from gambit_ai.scoring import MISTAKE, accuracy
 from gambit_ai.tactics import Cause
 
 FOUND = 5  # a chance counts as found when the move loses less than this
@@ -15,14 +16,9 @@ EXAMPLES = 3
 WINNING = 80
 EARLY_RESIGNATION = 35
 OPENING_GAMES = 10
-TIME_BUCKETS = [
-    ("under 5 s", 0, 5),
-    ("5 to 15 s", 5, 15),
-    ("15 to 30 s", 15, 30),
-    ("30 s or more", 30, float("inf")),
-]
-
-
+OPENING_MOVES = 12  # moves that show how the opening itself went
+PRACTICE = 5
+MISSED_WINS = ("missed_mate", "missed_material", "missed_tactic")
 TITLES = {
     "allowed_mate": "Allowed a forced mate",
     "missed_mate": "Missed a forced mate",
@@ -59,19 +55,36 @@ class Chances:
 
 
 @dataclass(frozen=True)
-class Rate:
-    label: str
+class Quality:
+    accuracy: float | None
     mistakes: int
     moves: int
 
 
 @dataclass(frozen=True)
-class OpeningRow:
-    colour: str
-    family: str
+class Phase:
+    label: str
+    mine: Quality
+    opponents: Quality
+
+
+@dataclass(frozen=True)
+class Score:
+    label: str
     games: int
     score: float
-    win_chance_move_11: float | None
+    margin: float  # half the width of the 95% range
+
+
+@dataclass(frozen=True)
+class OpeningRow:
+    colour: str
+    name: str
+    score: Score
+    win_chance_move_13: float | None
+    mistakes: int  # up to move 12
+    moves: int
+    variations: list["OpeningRow"]
 
 
 @dataclass(frozen=True)
@@ -83,8 +96,8 @@ class Context:
     winning_not_won: int
     resignations: int
     early_resignations: list[GameFacts]
-    phases: list[Rate]
-    time_spent: list[Rate]
+    colours: list[Score]
+    phases: list[Phase]
     openings: list[OpeningRow]
 
 
@@ -126,6 +139,16 @@ def find_chances(games: list[GameFacts]) -> list[Chances]:
     return sorted(rows, key=lambda row: (-row.total - row.opponents_total, row.kind))
 
 
+def pick_practice(games: list[GameFacts]) -> list[MoveFact]:
+    """Return the player's costliest missed wins, one per game."""
+    missed = [
+        max(moves, key=lambda m: m.loss)
+        for game in games
+        if (moves := [m for m in game.moves if m.cause and m.cause.key in MISSED_WINS])
+    ]
+    return sorted(missed, key=lambda m: m.loss, reverse=True)[:PRACTICE]
+
+
 def summarise(games: list[GameFacts]) -> Context:
     """Return the statistics that give the patterns their context."""
     moves = [move for game in games for move in game.moves]
@@ -140,13 +163,17 @@ def summarise(games: list[GameFacts]) -> Context:
         winning_not_won=sum(g.game.score < 1 for g in winning),
         resignations=len(resigned),
         early_resignations=[g for g in resigned if g.final_win_chance >= EARLY_RESIGNATION],
-        phases=[
-            _rate(phase, [m for m in moves if m.phase == phase])
-            for phase in ("opening", "middlegame", "endgame")
+        colours=[
+            _score(label, [g for g in games if g.game.player_is_white == white])
+            for label, white in (("White", True), ("Black", False))
         ],
-        time_spent=[
-            _rate(label, [m for m in moves if m.seconds_spent is not None and low <= m.seconds_spent < high])
-            for label, low, high in TIME_BUCKETS
+        phases=[
+            Phase(
+                phase,
+                _quality([m for g in games for m in _own_moves(g, g.moves) if m.phase == phase]),
+                _quality([m for g in games for m in _own_moves(g, g.opponent_moves) if m.phase == phase]),
+            )
+            for phase in ("opening", "middlegame", "endgame")
         ],
         openings=_openings(games),
     )
@@ -182,8 +209,11 @@ def _chances(moves: list[MoveFact]) -> list[tuple[str, str]]:
     for (kind, _), run in groupby(moves, key=lambda m: (m.chance, m.best_uci)):
         if kind is None:
             continue
+        run = list(run)
         losses = [move.loss for move in run]
-        if losses[-1] < FOUND:
+        if kind.startswith("mate"):
+            outcome = "found" if run[-1].mate_kept else "missed"
+        elif losses[-1] < FOUND:
             outcome = "found"
         else:
             outcome = "missed" if max(losses) >= MISTAKE else "partly"
@@ -191,27 +221,64 @@ def _chances(moves: list[MoveFact]) -> list[tuple[str, str]]:
     return chances
 
 
-def _rate(label: str, moves: list[MoveFact]) -> Rate:
-    return Rate(label, sum(m.loss >= MISTAKE for m in moves), len(moves))
+def _own_moves(facts: GameFacts, moves: list[MoveFact]) -> list[MoveFact]:
+    """Leave out the moves of a named opening: they show memory, not skill."""
+    return [move for move in moves if move.ply >= facts.opening.plies]
+
+
+def _quality(moves: list[MoveFact]) -> Quality:
+    return Quality(
+        mean(accuracy(m.loss) for m in moves) if moves else None,
+        sum(m.loss >= MISTAKE for m in moves),
+        len(moves),
+    )
+
+
+def _score(label: str, games: list[GameFacts]) -> Score:
+    points = sum(g.game.score for g in games)
+    count = len(games)
+    # Agresti-Coull: two extra wins and losses keep a short winning streak from looking certain.
+    middle = (points + 2) / (count + 4)
+    margin = 1.96 * math.sqrt(middle * (1 - middle) / (count + 4))
+    return Score(label, count, points / count if count else 0.0, margin)
 
 
 def _openings(games: list[GameFacts]) -> list[OpeningRow]:
     families = defaultdict(list)
     for facts in games:
         colour = "White" if facts.game.player_is_white else "Black"
-        families[colour, facts.game.opening].append(facts)
+        families[colour, facts.opening.family].append(facts)
     rows = []
-    for (colour, family), played in sorted(families.items()):
+    for (colour, family), played in families.items():
+        variations = defaultdict(list)
+        for facts in played:
+            if facts.opening.variation:
+                variations[facts.opening.variation].append(facts)
+        rows += _opening_rows(
+            colour, {family: played}, _opening_rows(colour, variations, [])
+        )
+    return sorted(rows, key=lambda row: (-row.score.games, row.colour, row.name))
+
+
+def _opening_rows(
+    colour: str, groups: dict[str, list[GameFacts]], variations: list[OpeningRow]
+) -> list[OpeningRow]:
+    rows = []
+    for name, played in groups.items():
         if len(played) < OPENING_GAMES:
             continue
-        at_move_11 = [m.win_before for g in played for m in g.moves if m.move_number == 11]
+        moves = [m for g in played for m in g.moves]
+        early = [m for m in moves if m.move_number <= OPENING_MOVES]
+        after = [m.win_before for m in moves if m.move_number == OPENING_MOVES + 1]
         rows.append(
             OpeningRow(
                 colour,
-                family,
-                len(played),
-                mean(g.game.score for g in played),
-                mean(at_move_11) if at_move_11 else None,
+                name,
+                _score(name, played),
+                mean(after) if after else None,
+                sum(m.loss >= MISTAKE for m in early),
+                len(early),
+                variations,
             )
         )
-    return rows
+    return sorted(rows, key=lambda row: (-row.score.games, row.name))

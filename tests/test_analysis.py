@@ -110,6 +110,21 @@ def test_both_players_costly_moves_are_searched_deeper(player_is_white):
     assert engines.plies(16) == [1, 2]
 
 
+@pytest.mark.parametrize("deep_best, second", [
+    ("g1f3", 40),  # same best move: keep the quick search's second-best score
+    ("f1c4", 90),  # the old best move is now the second-best
+    ("b1c3", 60),  # and it cannot score more than the best
+])
+def test_the_second_best_score_comes_from_the_quick_search(deep_best, second):
+    def evaluate(board, depth):
+        if depth == 16:
+            return {"g1f3": 95, "f1c4": 95, "b1c3": 60}[deep_best], deep_best, (deep_best,), None, None
+        return {2: 90, 3: 300, 4: -300}.get(board.ply(), 0), "g1f3" if board.ply() == 2 else None, (), None, 40
+
+    played = game(pgn="1. e4 e5 2. d4 exd4 3. c3 d5 4. cxd4 dxe4 5. Bc4 Nf6")
+    assert evaluate_game(played, evaluate)[2].second == second
+
+
 def test_playing_the_best_move_is_not_searched_deeper():
     def score(board, depth):
         if board.ply() < 3:

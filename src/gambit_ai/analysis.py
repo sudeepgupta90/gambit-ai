@@ -3,6 +3,7 @@
 import io
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import replace
 
 import chess
 import chess.engine
@@ -48,7 +49,11 @@ class Engine:
         if cp is not None:
             return cp, None, (), None, None
         # A new `game` makes python-chess send ucinewgame.
-        best, *others = self.engine.analyse(board, chess.engine.Limit(depth=depth), multipv=2, game=self)
+        # The second-best move nearly doubles the time, so only the quick search looks for it.
+        multipv = 2 if depth == DEPTH else 1
+        best, *others = self.engine.analyse(
+            board, chess.engine.Limit(depth=depth), multipv=multipv, game=self
+        )
         score = best["score"].relative
         line = tuple(move.uci() for move in best.get("pv", [])[:LINE_PLIES])
         second = _cp(others[0]["score"].relative) if others else None
@@ -90,7 +95,11 @@ def evaluate_game(game: Game, evaluate) -> list[PositionEval]:
         if win_chance(evals[ply].cp) - win_chance(-evals[ply + 1].cp) >= COSTLY_LOSS:
             costly |= {ply, ply + 1}
     for ply in sorted(costly):
-        evals[ply] = search(ply, DEEP_DEPTH)
+        quick, deep = evals[ply], search(ply, DEEP_DEPTH)
+        if quick.second is not None:
+            second = quick.second if deep.best == quick.best else quick.cp
+            deep = replace(deep, second=min(second, deep.cp))
+        evals[ply] = deep
     return evals
 
 

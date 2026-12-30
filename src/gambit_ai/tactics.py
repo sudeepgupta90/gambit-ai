@@ -11,6 +11,7 @@ MATERIAL = 2  # pawns' worth that counts as winning or losing material
 ONLY_MOVE_MARGIN = 10  # points of win chance by which the best move must beat the next one
 PLAYABLE = 35  # win chance below which a chance no longer matters
 PIECE = 3
+LONG_MATE = "mate in 4 or more"
 
 # The square and value of what the opponent has just captured, or None.
 Taken = tuple[str, int] | None
@@ -54,7 +55,7 @@ def diagnose(board: chess.Board, move: chess.Move, before: PositionEval, after: 
 def chance(board: chess.Board, evaluation: PositionEval, taken: Taken) -> str | None:
     """Name the chance to win material or mate that one move offers, or return None."""
     if evaluation.mate is not None and evaluation.mate > 0:
-        return "mate"
+        return f"mate in {evaluation.mate}" if evaluation.mate <= 3 else LONG_MATE
     win = win_chance(evaluation.cp)
     if win < PLAYABLE:
         return None

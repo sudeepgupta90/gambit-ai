@@ -2,7 +2,7 @@ import chess
 import pytest
 
 from gambit_ai.store import PositionEval
-from gambit_ai.tactics import Cause, chance, diagnose
+from gambit_ai.tactics import LONG_MATE, Cause, chance, diagnose
 
 FORK = "r3k3/8/8/1N6/8/8/8/6K1 w - - 0 1"
 FORK_LINE = "b5c7 e8d7 c7a8 d7c6"
@@ -131,8 +131,14 @@ def test_a_chance_in_a_lost_position_does_not_count():
 def test_kinds_of_chance():
     assert find("6k1/8/8/3n4/8/8/8/3R2K1 w - - 0 1", "d1d5 g8f7", cp=600, second=0) == "hanging piece"
     assert find("6k1/P7/8/8/8/8/8/K7 w - - 0 1", "a7a8q g8f7", cp=900, second=0) == "promotion"
-    assert find("6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1", "a1a8", cp=10000, mate=1, second=10000) == "mate"
+    assert find("6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1", "a1a8", cp=10000, mate=1, second=10000) == "mate in 1"
     assert find("6k1/8/8/3p4/8/8/8/3R2K1 w - - 0 1", "d1d5 g8f7", cp=600, second=0) is None  # only a pawn
+
+
+def test_long_mates_are_one_kind():
+    assert find("6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1", "a1a8", cp=10000, mate=3) == "mate in 3"
+    assert find("6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1", "a1a8", cp=10000, mate=4) == LONG_MATE
+    assert find("6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1", "a1a8", cp=10000, mate=9) == LONG_MATE
 
 
 def test_taking_back_is_not_a_chance():

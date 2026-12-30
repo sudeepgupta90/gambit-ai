@@ -6,6 +6,7 @@ import pytest
 
 from gambit_ai.chesscom import Game
 from gambit_ai.facts import derive
+from gambit_ai.openings import Opening
 from gambit_ai.store import PositionEval
 from gambit_ai.tactics import Cause
 
@@ -26,7 +27,7 @@ def game(moves, **overrides):
     return Game(**fields | overrides)
 
 
-def evals(game, cps={}, bests={}, lines={}, seconds={}):
+def evals(game, cps={}, bests={}, lines={}, seconds={}, mates={}):
     """One evaluation per position. By default it is level and the best move is not the one played."""
     parsed = chess.pgn.read_game(io.StringIO(game.pgn))
     board = parsed.board()
@@ -35,7 +36,7 @@ def evals(game, cps={}, bests={}, lines={}, seconds={}):
         other = next((move.uci() for move in board.legal_moves if move != played), None)
         line = lines.get(ply) or ((bests.get(ply, other),) if other else ())
         result.append(
-            PositionEval(ply, 12, cps.get(ply, 0), line[0] if line else None, line, None, seconds.get(ply, 0))
+            PositionEval(ply, 12, cps.get(ply, 0 if line else -10000), line[0] if line else None, line, mates.get(ply), seconds.get(ply, 0))
         )
         if played:
             board.push(played)
@@ -174,3 +175,43 @@ def test_whose_turn_it_is_at_the_end(player_is_white, players_turn):
     played = game("1. e4", player_is_white=player_is_white)
 
     assert derive(played, evals(played)).players_turn == players_turn
+
+
+def test_the_opening_comes_from_the_positions():
+    played = game("1. d4 c6 2. e4 d5 3. e5 h6")
+
+    assert derive(played, evals(played)).opening == Opening("Caro-Kann Defense", "Advance Variation", 5)
+
+
+def test_an_unlisted_opening_keeps_the_name_from_the_site():
+    pgn = '[SetUp "1"]\n[FEN "7r/P7/1K6/8/8/8/8/6k1 w - - 0 1"]\n\n1. a8=Q *'
+    odd = game("", pgn=pgn)
+
+    assert derive(odd, evals(odd)).opening == Opening("Kings Pawn Opening", None, 0)
+
+
+def test_the_position_before_the_move_is_kept():
+    second = moves_of(game("1. e4 e5 2. Nf3"))[1]
+
+    assert second.fen == "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2"
+
+
+@pytest.mark.parametrize("played, mates, kept", [
+    ("Qh4", {3: 1, 4: 2}, False),  # a different queen move, and White is now the one mating
+    ("Qg5", {3: 1, 4: -4}, True),  # a slower mate
+    ("Qg5", {3: 1}, False),
+    ("a6", {}, False),
+])
+def test_whether_a_mate_was_kept(played, mates, kept):
+    # After 1. f3 e5 2. g4, Qh4 is mate; other moves are only pretending here.
+    played = played if played != "Qh4" else "Qf6"
+    mating = game(f"1. f3 e5 2. g4 {played}", player_is_white=False)
+
+    assert moves_of(mating, mates=mates, bests={3: "d8h4"})[-1].mate_kept is kept
+
+
+def test_delivering_mate_keeps_it():
+    mate = game("1. f3 e5 2. g4 Qh4#", player_is_white=False)
+
+    assert moves_of(mate, mates={3: 1}, bests={3: "d8h4"})[-1].mate_kept
+    assert moves_of(mate, mates={3: 1}, bests={3: "d8g5"})[-1].mate_kept  # another way to mate

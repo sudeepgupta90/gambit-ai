@@ -7,6 +7,7 @@ import chess
 import chess.pgn
 
 from gambit_ai.chesscom import Game
+from gambit_ai.openings import Opening, find_opening
 from gambit_ai.scoring import MISTAKE, PIECE_VALUES, phase, win_chance
 from gambit_ai.store import PositionEval
 from gambit_ai.tactics import Cause, chance, diagnose
@@ -26,6 +27,8 @@ class MoveFact:
     seconds_spent: float | None
     cause: Cause | None  # for mistakes only
     chance: str | None  # the chance to win material or mate that the position offered
+    mate_kept: bool  # there was a forced mate, and the move kept one
+    fen: str  # the position before the move
 
 
 @dataclass(frozen=True)
@@ -35,6 +38,7 @@ class GameFacts:
     opponent_moves: list[MoveFact]
     final_win_chance: float  # player's view
     players_turn: bool  # in the final position
+    opening: Opening
 
 
 def derive(game: Game, evals: list[PositionEval]) -> GameFacts:
@@ -45,6 +49,7 @@ def derive(game: Game, evals: list[PositionEval]) -> GameFacts:
     base, increment = _time_control(game.time_control)
     clocks = {chess.WHITE: base, chess.BLACK: base}
     moves = {chess.WHITE: [], chess.BLACK: []}
+    positions = [board.copy(stack=False)]
     taken = None
 
     for ply, node in enumerate(parsed.mainline()):
@@ -77,15 +82,27 @@ def derive(game: Game, evals: list[PositionEval]) -> GameFacts:
                 seconds_spent=seconds_spent,
                 cause=diagnose(board, move, position, after, taken) if loss >= MISTAKE else None,
                 chance=chance(board, position, taken),
+                mate_kept=_mate_kept(move, position, after),
+                fen=board.fen(),
             )
         )
         captured = _captured_value(board, move)
         taken = (chess.square_name(move.to_square), captured) if captured else None
         board.push(move)
+        positions.append(board.copy(stack=False))
 
     players_turn = board.turn == player
     final_cp = evals[-1].cp if players_turn else -evals[-1].cp
-    return GameFacts(game, moves[player], moves[not player], win_chance(final_cp), players_turn)
+    opening = find_opening(positions) or Opening(game.opening, None, 0)
+    return GameFacts(game, moves[player], moves[not player], win_chance(final_cp), players_turn, opening)
+
+
+def _mate_kept(move: chess.Move, before: PositionEval, after: PositionEval) -> bool:
+    if before.mate is None or before.mate <= 0:
+        return False
+    checkmate = after.best is None and after.cp < 0
+    still_mating = after.mate is not None and after.mate < 0
+    return checkmate or still_mating or move.uci() == before.best
 
 
 def _time_control(time_control: str) -> tuple[float | None, float | None]:

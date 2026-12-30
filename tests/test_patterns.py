@@ -2,7 +2,9 @@ import pytest
 
 from gambit_ai.chesscom import Game
 from gambit_ai.facts import GameFacts, MoveFact
-from gambit_ai.patterns import find_chances, find_patterns, summarise
+from gambit_ai.openings import Opening
+from gambit_ai.patterns import find_chances, find_patterns, pick_practice, summarise
+from gambit_ai.scoring import accuracy
 from gambit_ai.tactics import Cause
 
 
@@ -36,12 +38,19 @@ def fact(**overrides):
         seconds_spent=20.0,
         cause=None,
         chance=None,
+        mate_kept=False,
+        fen="8/8/8/8/8/8/8/8 w - - 0 1",
     )
     return MoveFact(**fields | overrides)
 
 
-def facts(*moves, opponent=(), final_win_chance=50.0, players_turn=False, **game_overrides):
-    return GameFacts(game(**game_overrides), list(moves), list(opponent), final_win_chance, players_turn)
+ITALIAN = Opening("Italian Game", None, 5)
+
+
+def facts(*moves, opponent=(), final_win_chance=50.0, players_turn=False, opening=ITALIAN, **game_overrides):
+    return GameFacts(
+        game(**game_overrides), list(moves), list(opponent), final_win_chance, players_turn, opening
+    )
 
 
 def mistake(key, loss=10.0, tactic=None, **overrides):
@@ -114,10 +123,10 @@ def test_the_same_chance_on_consecutive_turns_counts_once():
 
 def test_chances_include_the_opponents_and_the_most_common_kind_comes_first():
     [first, second] = find_chances([
-        facts(fact(chance="mate"), opponent=[fact(chance="fork"), fact(chance="fork", loss=20.0, best_uci="a1a2")])
+        facts(fact(chance="mate in 2", mate_kept=True), opponent=[fact(chance="fork"), fact(chance="fork", loss=20.0, best_uci="a1a2")])
     ])
     assert (first.kind, first.total, first.opponents_found, first.opponents_total) == ("fork", 0, 1, 2)
-    assert (second.kind, second.total, second.opponents_total) == ("mate", 1, 0)
+    assert (second.kind, second.total, second.opponents_total) == ("mate in 2", 1, 0)
 
 
 def test_examples_are_the_three_largest_losses():
@@ -127,7 +136,7 @@ def test_examples_are_the_three_largest_losses():
 
 def test_examples_prefer_different_games():
     def blunders(number, *losses):
-        return GameFacts(game(number), [mistake("hanging", x, game=game(number)) for x in losses], [], 50.0, False)
+        return GameFacts(game(number), [mistake("hanging", x, game=game(number)) for x in losses], [], 50.0, False, ITALIAN)
 
     def examples(*games):
         ranked, rare = find_patterns(list(games))
@@ -163,37 +172,87 @@ def test_early_resignation():
     assert context.early_resignations == [listed]
 
 
-def test_phase_rates():
-    context = summarise([facts(fact(loss=10.0), fact(loss=9.9), fact(loss=30.0, phase="endgame"))])
-    assert [(r.label, r.mistakes, r.moves) for r in context.phases] == [
-        ("opening", 1, 2), ("middlegame", 0, 0), ("endgame", 1, 1),
-    ]
+def test_a_mate_counts_as_found_only_if_it_was_kept():
+    # Both moves still win easily, so neither loses any win chance.
+    assert chances(
+        fact(chance="mate in 2", mate_kept=True), fact(chance="mate in 2", mate_kept=False, best_uci="a1a2")
+    ) == {"mate in 2": (1, 1, 2)}
 
 
-def test_time_buckets():
-    moves = [fact(seconds_spent=s, loss=10.0) for s in [4.9, 5.0, 15.0, 30.0]] + [fact(seconds_spent=None)]
-    context = summarise([facts(*moves)])
-    assert [(r.label, r.mistakes, r.moves) for r in context.time_spent] == [
-        ("under 5 s", 1, 1), ("5 to 15 s", 1, 1), ("15 to 30 s", 1, 1), ("30 s or more", 1, 1),
-    ]
+def test_phases_compare_accuracy_and_mistakes():
+    context = summarise([facts(
+        fact(ply=20, loss=10.0), fact(ply=22), fact(ply=60, loss=30.0, phase="endgame"),
+        opponent=[fact(ply=21)],
+    )])
+    opening, middlegame, endgame = context.phases
+    assert (opening.label, opening.mine.mistakes, opening.mine.moves) == ("opening", 1, 2)
+    assert opening.mine.accuracy == pytest.approx((100 + accuracy(10)) / 2)
+    assert (opening.opponents.mistakes, opening.opponents.moves, opening.opponents.accuracy) == (0, 1, 100)
+    assert (middlegame.mine.moves, middlegame.mine.accuracy) == (0, None)
+    assert endgame.mine.mistakes == 1
+
+
+def test_book_moves_are_left_out_of_accuracy():
+    # Five half-moves are book, so the move from ply 4 is the last book move.
+    context = summarise([facts(fact(ply=4, loss=20.0), fact(ply=6, loss=20.0))])
+    assert context.phases[0].mine.moves == 1
+
+
+def test_scores_by_colour():
+    white = [facts()] * 6 + [facts(player_result="resigned")] * 2
+    black = [facts(player_is_white=False, player_result="agreed")]
+    rows = summarise(white + black).colours
+    assert [(r.label, r.games, r.score) for r in rows] == [("White", 8, 0.75), ("Black", 1, 0.5)]
+    # 95% range, pulled towards 50% so that a few wins in a row do not look certain.
+    assert rows[0].margin == pytest.approx(1.96 * (2 / 3 * 1 / 3 / 12) ** 0.5)
+
+
+def caro(variation=None, count=1, **overrides):
+    opening = Opening("Caro-Kann Defense", variation, 5)
+    return [facts(player_is_white=False, opening=opening, **overrides) for _ in range(count)]
 
 
 def test_openings_need_ten_games():
-    wins = [facts() for _ in range(6)]
-    draws = [facts(player_result="agreed") for _ in range(2)]
-    losses = [facts(player_result="resigned")]
-    assert summarise(wins + draws + losses).openings == []
-
-    row = summarise(wins + draws + losses * 2).openings[0]
-    assert (row.colour, row.family, row.games, row.score) == ("White", "Kings Pawn Opening", 10, 0.7)
-    assert row.win_chance_move_11 is None
+    assert summarise(caro(count=9)).openings == []
+    [row] = summarise(caro(count=10)).openings
+    assert (row.colour, row.name, row.score.games, row.score.score) == ("Black", "Caro-Kann Defense", 10, 1)
+    assert (row.win_chance_move_13, row.mistakes, row.moves, row.variations) == (None, 0, 0, [])
 
 
-def test_openings_split_by_colour_and_average_move_11():
-    white = [facts(fact(move_number=11, win_before=w)) for w in [40.0, 60.0]] + [facts(fact())] * 8
-    black = [facts(player_is_white=False) for _ in range(10)]
-    rows = summarise(white + black).openings
-    assert [(r.colour, r.games, r.win_chance_move_11) for r in rows] == [("Black", 10, None), ("White", 10, 50.0)]
+def test_variations_need_ten_games_too():
+    games = caro("Advance Variation", 12) + caro("Exchange Variation", 9) + caro(None, 11)
+    [row] = summarise(games).openings
+    assert row.score.games == 32
+    assert [(v.name, v.score.games) for v in row.variations] == [("Advance Variation", 12)]
+
+
+def test_openings_are_split_by_colour_and_most_played_first():
+    rows = summarise([facts()] * 10 + [facts(player_is_white=False)] * 11).openings
+    assert [(r.colour, r.score.games) for r in rows] == [("Black", 11), ("White", 10)]
+
+
+def test_how_the_opening_went():
+    games = [
+        facts(fact(move_number=12, loss=10.0), fact(move_number=13, win_before=60.0, loss=50.0)),
+        facts(fact(move_number=13, win_before=40.0)),
+        *[facts() for _ in range(8)],
+    ]
+    [row] = summarise(games).openings
+    assert row.win_chance_move_13 == 50
+    assert (row.mistakes, row.moves) == (1, 1)  # up to move 12
+
+
+def test_practice_takes_the_costliest_missed_wins_one_per_game():
+    def one(number, *moves):
+        return GameFacts(game(number), list(moves), [], 50.0, False, ITALIAN)
+
+    games = [
+        one(1, mistake("missed_tactic", 30.0, game=game(1)), mistake("missed_mate", 40.0, game=game(1))),
+        one(2, mistake("missed_material", 20.0, game=game(2))),
+        one(3, mistake("hanging", 90.0, game=game(3))),
+        *[one(n, mistake("missed_tactic", 10.0 + n, game=game(n))) for n in range(4, 9)],
+    ]
+    assert [m.loss for m in pick_practice(games)] == [40.0, 20.0, 18.0, 17.0, 16.0]
 
 
 def test_no_games():
@@ -201,7 +260,8 @@ def test_no_games():
     assert ranked == [] and len(rare) == 8
     context = summarise([])
     assert (context.reached_winning, context.resignations, context.openings) == (0, 0, [])
-    assert [r.moves for r in context.phases + context.time_spent] == [0] * 7
+    assert [r.mine.moves for r in context.phases] == [0] * 3
+    assert [r.games for r in context.colours] == [0, 0]
 
 
 @pytest.mark.parametrize("players_turn, reached", [(True, 1), (False, 0)])
