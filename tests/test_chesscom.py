@@ -1,0 +1,100 @@
+import io
+from datetime import datetime
+from urllib.error import HTTPError, URLError
+
+import pytest
+
+from gambit_ai.chesscom import (
+    NetworkError,
+    UnknownPlayer,
+    fetch_month,
+    months_between,
+    opening_family,
+    parse_game,
+)
+
+
+def test_username_case_does_not_matter(make_record):
+    game = parse_game(make_record(), "aLiCe")
+    assert game.player_is_white and game.player_rating == 1000 and game.score == 1.0
+
+
+def test_player_can_be_black(make_record):
+    game = parse_game(make_record(), "bob")
+    assert not game.player_is_white
+    assert (game.player_rating, game.opponent_rating, game.player_result) == (1010, 1000, "resigned")
+
+
+def test_variants_are_skipped(make_record):
+    assert parse_game(make_record(rules="chess960"), "alice") is None
+
+
+@pytest.mark.parametrize("code, score", [
+    ("win", 1.0), ("resigned", 0.0), ("checkmated", 0.0), ("timeout", 0.0), ("abandoned", 0.0),
+    ("agreed", 0.5), ("repetition", 0.5), ("stalemate", 0.5), ("insufficient", 0.5),
+    ("50move", 0.5), ("timevsinsufficient", 0.5)])
+def test_score(make_record, code, score):
+    record = make_record()
+    record["white"]["result"] = code
+    assert parse_game(record, "alice").score == score
+
+
+@pytest.mark.parametrize("slug, family", [
+    ("Queens-Pawn-Opening-Zukertort-Variation-2...e6", "Queens Pawn Opening"),
+    ("Indian-Game-2.Nc3", "Indian Game"),
+    ("Caro-Kann-Defense", "Caro Kann Defense"),
+    ("Ruy-Lopez-3...a6", "Ruy Lopez"),
+    ("Undefined", "Undefined"),
+    ("", "Unknown")])
+def test_opening_family(slug, family):
+    url = f"https://www.chess.com/openings/{slug}" if slug else ""
+    assert opening_family(url) == family
+
+
+def test_missing_opening_is_unknown(make_record):
+    record = make_record()
+    del record["eco"]
+    assert parse_game(record, "alice").opening == "Unknown"
+
+
+def test_months_cross_a_year():
+    assert months_between(datetime(2026, 11, 20), datetime(2027, 1, 2)) == [(2026, 11), (2026, 12), (2027, 1)]
+
+
+def test_request_is_identified():
+    seen = []
+
+    def opener(request, timeout):
+        seen.append(request)
+        return io.BytesIO(b'{"games": []}')
+
+    assert fetch_month("Alice", 2026, 3, opener) == []
+    assert seen[0].full_url == "https://api.chess.com/pub/player/alice/games/2026/03"
+    assert seen[0].get_header("User-agent") == "gambit-ai/0.1"
+
+
+def failing(error):
+    def opener(request, timeout):
+        raise error
+
+    return opener
+
+
+def http_error(code):
+    return HTTPError("https://api.chess.com", code, "error", {}, io.BytesIO())
+
+
+def test_http_404_raises_unknown_player():
+    with pytest.raises(UnknownPlayer):
+        fetch_month("nobody", 2026, 3, failing(http_error(404)))
+
+
+@pytest.mark.parametrize("error", [http_error(500), URLError("no route"), TimeoutError()])
+def test_other_failures_raise_network_error(error):
+    with pytest.raises(NetworkError):
+        fetch_month("alice", 2026, 3, failing(error))
+
+
+def test_garbled_response_raises_network_error():
+    with pytest.raises(NetworkError):
+        fetch_month("alice", 2026, 3, lambda request, timeout: io.BytesIO(b"<html>"))

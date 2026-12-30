@@ -1,0 +1,97 @@
+"""Download games from Chess.com's public API."""
+
+import json
+import re
+import urllib.request
+from dataclasses import dataclass
+from datetime import datetime
+from http.client import HTTPException
+from urllib.error import HTTPError
+
+API = "https://api.chess.com/pub/player"
+USER_AGENT = "gambit-ai/0.1"
+TIMEOUT_SECONDS = 30
+
+DRAWS = {"agreed", "repetition", "stalemate", "insufficient", "50move", "timevsinsufficient"}
+FAMILY = re.compile(r".*?-(?:Opening|Defense|Game|Gambit|Attack|System)(?=-|$)")
+FIRST_MOVE_NUMBER = re.compile(r"-\d+\.")
+
+
+class UnknownPlayer(Exception):
+    """Chess.com has no player with this username."""
+
+
+class NetworkError(Exception):
+    """Chess.com could not be reached or gave an unusable answer."""
+
+
+@dataclass(frozen=True)
+class Game:
+    id: str
+    end_time: int
+    time_class: str
+    time_control: str
+    player_is_white: bool
+    player_rating: int
+    opponent_rating: int
+    player_result: str
+    opening: str
+    pgn: str
+
+    @property
+    def score(self) -> float:
+        if self.player_result == "win":
+            return 1.0
+        return 0.5 if self.player_result in DRAWS else 0.0
+
+
+def parse_game(record: dict, username: str) -> Game | None:
+    """Turn an API record into a Game, or None if it is a chess variant."""
+    if record["rules"] != "chess":
+        return None
+    is_white = record["white"]["username"].lower() == username.lower()
+    player, opponent = record["white"], record["black"]
+    if not is_white:
+        player, opponent = opponent, player
+    return Game(
+        id=record["url"],
+        end_time=record["end_time"],
+        time_class=record["time_class"],
+        time_control=record["time_control"],
+        player_is_white=is_white,
+        player_rating=player["rating"],
+        opponent_rating=opponent["rating"],
+        player_result=player["result"],
+        opening=opening_family(record.get("eco", "")),
+        pgn=record["pgn"],
+    )
+
+
+def opening_family(eco_url: str) -> str:
+    slug = eco_url.rsplit("/", 1)[-1]
+    if not slug:
+        return "Unknown"
+    match = FAMILY.match(slug)
+    family = match.group() if match else FIRST_MOVE_NUMBER.split(slug)[0]
+    return family.replace("-", " ")
+
+
+def months_between(start: datetime, end: datetime) -> list[tuple[int, int]]:
+    first = start.year * 12 + start.month - 1
+    last = end.year * 12 + end.month - 1
+    return [(n // 12, n % 12 + 1) for n in range(first, last + 1)]
+
+
+def fetch_month(username: str, year: int, month: int, opener=urllib.request.urlopen) -> list[dict]:
+    """Return the API's records of every game the player finished in a month."""
+    url = f"{API}/{username.lower()}/games/{year}/{month:02}"
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    try:
+        with opener(request, timeout=TIMEOUT_SECONDS) as response:
+            return json.load(response)["games"]
+    except HTTPError as error:
+        if error.code == 404:
+            raise UnknownPlayer(username) from error
+        raise NetworkError(f"Chess.com answered with HTTP {error.code}") from error
+    except (OSError, HTTPException, ValueError) as error:
+        raise NetworkError(f"Could not read games from Chess.com: {error}") from error
