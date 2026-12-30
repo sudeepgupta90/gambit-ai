@@ -36,12 +36,22 @@ from gambit_ai.patterns import (
     summarise,
 )
 from gambit_ai.scoring import LAST_OPENING_MOVE
+from gambit_ai.wording import (
+    ACTIONS,
+    LESSONS,
+    MIN_FOR_PERCENT,
+    MISTAKES,
+    SMALL_SAMPLE,
+    TRAINING,
+    board_link,
+    count_games,
+    count_times,
+    few_games_hint,
+)
 
 FINDINGS = 3
 RESIGNATIONS_SHOWN = 3
 MIN_MOVES = 300  # in a phase, before judging it
-MIN_FOR_PERCENT = 20
-SMALL_SAMPLE = 30  # games
 
 INTRO = (
     "Win chance is the computer's estimate of how good your position is, from 0% (lost) to 100% (won). "
@@ -65,47 +75,12 @@ CAUSES = {
     "missed_recapture": "Your opponent had just taken something, and you should have taken back.",
     "missed_break": "The best move was a pawn move attacking an enemy pawn.",
 }
-# The same causes as something the player did, to follow a colon.
-MISTAKES = {
-    "allowed_mate": "letting your opponent force checkmate",
-    "missed_mate": "missing a forced checkmate",
-    "hanging": "leaving something your opponent could take at once",
-    "allowed_tactic": "letting your opponent win pieces or pawns within a few moves",
-    "missed_material": "not taking something you could win at once",
-    "missed_tactic": "missing a way to win pieces or pawns within a few moves",
-    "missed_recapture": "not taking back after your opponent took something",
-    "missed_break": "missing a pawn move that attacks an enemy pawn",
-}
-LESSONS = {
-    "allowed_mate": "See your opponent's checkmate threats in time.",
-    "missed_mate": "Finish the game when you can force checkmate.",
-    "hanging": "Stop leaving things where they can be taken.",
-    "allowed_tactic": "See what your opponent threatens before you move.",
-    "missed_material": "Take what your opponent leaves for free.",
-    "missed_tactic": "Look for moves that win something.",
-    "missed_recapture": "Take back when your opponent takes something.",
-    "missed_break": "Use your pawns to attack enemy pawns.",
-}
-TRAINING = "https://lichess.org/training/"
 THEMES = {
     "fork": "fork",
     "skewer": "skewer",
     "discovered attack": "discoveredAttack",
     "pin": "pin",
     "promotion": "promotion",
-}
-# What to do about each cause, and the Lichess puzzles that train it.
-ACTIONS = {
-    "allowed_mate": ("Before each move, look at every check your opponent could give next.", "mate"),
-    "missed_mate": ("Look at every check first, even the ones that seem to lose a piece.", "mate"),
-    "hanging": ("Before each move, ask what your opponent can take.", "hangingPiece"),
-    "allowed_tactic": (
-        "Before each move, look for your opponent's checks, captures and double attacks.", "defensiveMove"
-    ),
-    "missed_material": ("On every turn, check which enemy pieces are undefended.", "hangingPiece"),
-    "missed_tactic": ("On every turn, look at your own checks, captures and double attacks first.", "advantage"),
-    "missed_recapture": ("When your opponent takes something, look at taking back before anything else.", None),
-    "missed_break": ("When you have no clear plan, look for a pawn move that attacks an enemy pawn.", None),
 }
 HINTS = {
     "fork": "Two targets at once",
@@ -183,8 +158,8 @@ def _learn(points: list[Point]) -> list[str]:
 def _learn_weak_spot(point: WeakSpot) -> tuple[str, str, str]:
     pattern, chances = point.pattern, point.chances
     evidence = (
-        f"Your mistake: {MISTAKES[pattern.key]}. You did this {_times(pattern.occurrences)}. "
-        f"Your opponents did it {_times(pattern.opponents)}."
+        f"Your mistake: {MISTAKES[pattern.key]}. You did this {count_times(pattern.occurrences)}. "
+        f"Your opponents did it {count_times(pattern.opponents)}."
     )
     if chances:
         evidence += (
@@ -201,12 +176,12 @@ def _learn_weak_spot(point: WeakSpot) -> tuple[str, str, str]:
 
 def _learn_to_win(point: WinsGivenAway) -> tuple[str, str, str]:
     evidence = (
-        f"You had a winning position (a win chance of {WINNING}% or more on your turn) in {_games(point.reached)} "
+        f"You had a winning position (a win chance of {WINNING}% or more on your turn) in {count_games(point.reached)} "
         f"and did not win {point.games} of them."
     )
     if point.opponents_reached >= MIN_FOR_PERCENT:
         evidence += (
-            f" Your opponents had one in {_games(point.opponents_reached)} and did not win "
+            f" Your opponents had one in {count_games(point.opponents_reached)} and did not win "
             f"{point.opponents_not_won} of them."
         )
     action = "Slow down once you are winning."
@@ -222,7 +197,7 @@ def _learn_to_win(point: WinsGivenAway) -> tuple[str, str, str]:
 def _learn_to_play_on(point: EarlyResignations) -> tuple[str, str, str]:
     return (
         "Do not resign while you can still play.",
-        f"You resigned {_games(point.resigned)}. In {point.games} of them your win chance was still "
+        f"You resigned {count_games(point.resigned)}. In {point.games} of them your win chance was still "
         f"{EARLY_RESIGNATION}% or more. Example: [this game]({point.example.game.id}), where it was "
         f"{point.example.final_win_chance:.0f}%.",
         "Before you resign, count the pieces and pawns on both sides. If you are only a pawn or two behind and your "
@@ -233,12 +208,12 @@ def _learn_to_play_on(point: EarlyResignations) -> tuple[str, str, str]:
 def _learn_after_opening(point: SlowOpening) -> tuple[str, str, str]:
     row = point.row
     evidence = (
-        f"After {LAST_OPENING_MOVE} moves you were ahead (a win chance of {AHEAD}% or more) in {_games(point.games)}, "
+        f"After {LAST_OPENING_MOVE} moves you were ahead (a win chance of {AHEAD}% or more) in {count_games(point.games)}, "
         f"but you scored only {row.ahead.score:.0%} in them. In your other openings you scored "
         f"{row.detail.others_ahead.score:.0%} when you were ahead."
     )
     if point.games < SMALL_SAMPLE:
-        evidence += _hint(point.games)
+        evidence += few_games_hint(point.games)
     return (
         f"In the {row.name} ({row.colour}), work on what comes after the opening.",
         evidence + _shown(point.example),
@@ -250,20 +225,20 @@ def _learn_after_opening(point: SlowOpening) -> tuple[str, str, str]:
 def _learn_openings_are_fine(point: FineOpenings) -> tuple[str, str, str]:
     return (
         "Your openings as a whole are fine. Work on what comes after them.",
-        f"After {LAST_OPENING_MOVE} moves you were ahead (a win chance of {AHEAD}% or more) in {_games(point.ahead)}, "
+        f"After {LAST_OPENING_MOVE} moves you were ahead (a win chance of {AHEAD}% or more) in {count_games(point.ahead)}, "
         f"level in {point.level} and behind (below {100 - AHEAD}%) in {point.behind}. You did not win {point.games} of "
-        f"the {_games(point.ahead)} in which you were ahead." + _shown(point.example),
+        f"the {count_games(point.ahead)} in which you were ahead." + _shown(point.example),
         "Spend your study time on the middlegame, not on new openings.",
     )
 
 
 def _learn_opening_move(point: OpeningMove) -> tuple[str, str, str]:
     leak = point.leak
-    small = _hint(leak.costly) if leak.costly < MIN_OCCURRENCES else ""
+    small = few_games_hint(leak.costly) if leak.costly < MIN_OCCURRENCES else ""
     position = f"the position after {leak.moves}" if leak.moves else "the starting position"
     return (
         f"Change one opening move: play {leak.better} instead of {leak.played}.",
-        f"This is about [{position}]({_board(leak.fen, leak.white)}). You reached it in {_games(leak.reached)}. "
+        f"This is about [{position}]({board_link(leak.fen, leak.white)}). You reached it in {count_games(leak.reached)}. "
         f"In {leak.costly} of them you played {leak.played} and it cost you {COSTLY} points of win chance or more, "
         f"{leak.average_loss:.0f} on average.{small}",
         f"Open the position, play {leak.better} on the board, and remember it for your next game.",
@@ -278,10 +253,6 @@ WORDING = {
     FineOpenings: _learn_openings_are_fine,
     OpeningMove: _learn_opening_move,
 }
-
-
-def _hint(games: int) -> str:
-    return f" That is only {_games(games)}, so take it as a hint."
 
 
 def _shown(move: MoveFact | None) -> str:
@@ -338,7 +309,7 @@ def _pattern(rank: int, pattern: Pattern, games: int) -> list[str]:
     return [
         f"### {rank}. {pattern.title}",
         CAUSES[pattern.key],
-        f"**You {_times(pattern.occurrences)}, your opponents {_times(pattern.opponents)}.** "
+        f"**You {count_times(pattern.occurrences)}, your opponents {count_times(pattern.opponents)}.** "
         f"It costs you {points} win-chance points per game.{kinds}",
         "\n".join(_example(move) for move in pattern.examples),
         f"**Do this:** {action}{puzzles}",
@@ -358,7 +329,7 @@ def _practice(moves: list[MoveFact]) -> list[str]:
     rows = []
     for move in moves:
         colour = "White" if move.game.player_is_white else "Black"
-        board = _board(move.fen, move.game.player_is_white)
+        board = board_link(move.fen, move.game.player_is_white)
         hint = HINTS.get(move.cause.tactic) or CAUSE_HINTS[move.cause.key]
         rows.append(f"| {move.move_number}, {colour} | [Board]({board}) | {hint} | [Game]({move.game.id}) |")
     return [
@@ -373,10 +344,6 @@ def _example(move: MoveFact) -> str:
         f"- [Move {move.move_number}]({move.game.id}): "
         f"played {move.played}, better was {move.best} (-{move.loss:.0f})"
     )
-
-
-def _times(count: int) -> str:
-    return "once" if count == 1 else f"{count} times"
 
 
 def _chances(chances: list[Chances]) -> list[str]:
@@ -453,17 +420,17 @@ def _opening(row: OpeningRow, games: int) -> list[str]:
     if not ahead.games:
         text = "this has not happened yet."
     else:
-        text = f"you scored {ahead.score:.0%} in {_games(ahead.games)}."
+        text = f"you scored {ahead.score:.0%} in {count_games(ahead.games)}."
         if ahead.games < MIN_FOR_PERCENT:
             text += " That is too few to judge."
         elif others.games >= MIN_FOR_PERCENT:
-            text += f" In your other openings you scored {others.score:.0%} when ahead, in {_games(others.games)}."
+            text += f" In your other openings you scored {others.score:.0%} when ahead, in {count_games(others.games)}."
     lines = [f"- **When you came out ahead:** {text}"]
     if detail.habit:
         lines.append(_habit(detail.habit, row.score.games, detail.habit_in_all_games, games))
     if detail.line:
         line = detail.line
-        lines.append(f"- **Line you repeated most:** {line.label} ({_games(line.games)}, score {_percent(line)})")
+        lines.append(f"- **Line you repeated most:** {line.label} ({count_games(line.games)}, score {_percent(line)})")
     return lines
 
 
@@ -471,7 +438,7 @@ def _lesson(lesson: Lesson, games: int) -> list[str]:
     path, fix = lesson.path, lesson.fix
     idea = path.idea
     if path.plan:
-        idea += f" You played these three moves in this order by move {PLAN_BY_MOVE} in {lesson.plan_games} of your {_games(games)}."
+        idea += f" You played these three moves in this order by move {PLAN_BY_MOVE} in {lesson.plan_games} of your {count_games(games)}."
     parts = [
         ("The idea", idea),
         ("Line to know", path.line),
@@ -481,7 +448,7 @@ def _lesson(lesson: Lesson, games: int) -> list[str]:
     if path.model_game:
         parts.append(("Model game", f"{path.model_game}."))
     if fix:
-        board = f"[this position]({_board(fix.fen, fix.white)})"
+        board = f"[this position]({board_link(fix.fen, fix.white)})"
         change = f"you have gone wrong with {fix.played} in {board}, which comes after {fix.moves}. Play {fix.better} there."
         parts.insert(2, ("Move to change", change))
     return [f"- **{title}:** {text}" for title, text in parts]
@@ -489,10 +456,10 @@ def _lesson(lesson: Lesson, games: int) -> list[str]:
 
 def _habit(habit: Pattern, played: int, in_all_games: int, games: int) -> str:
     if habit.occurrences < MIN_OCCURRENCES:
-        count = f"You did this {_times(habit.occurrences)}, which is too few to call it a habit."
+        count = f"You did this {count_times(habit.occurrences)}, which is too few to call it a habit."
     else:
         count = (
-            f"You did this {_times(habit.occurrences)}, or {_per_ten(habit.occurrences, played)} per 10 games. "
+            f"You did this {count_times(habit.occurrences)}, or {_per_ten(habit.occurrences, played)} per 10 games. "
             f"Across all your games it is {_per_ten(in_all_games, games)} per 10 games."
         )
     return (
@@ -502,15 +469,15 @@ def _habit(habit: Pattern, played: int, in_all_games: int, games: int) -> str:
 
 
 def _per_ten(count: int, games: int) -> str:
-    return _times(round(10 * count / games))
+    return count_times(round(10 * count / games))
 
 
 def _leaks(leaks: list[Leak]) -> list[str]:
     if not leaks:
         return []
     rows = [
-        f"| [{leak.moves or 'Start'}]({_board(leak.fen, leak.white)}) | {_games(leak.reached)} "
-        f"| {leak.played} ({_games(leak.costly)}) | **{leak.better}** | {leak.average_loss:.0f} |"
+        f"| [{leak.moves or 'Start'}]({board_link(leak.fen, leak.white)}) | {count_games(leak.reached)} "
+        f"| {leak.played} ({count_games(leak.costly)}) | **{leak.better}** | {leak.average_loss:.0f} |"
         for leak in leaks
     ]
     return [
@@ -520,11 +487,6 @@ def _leaks(leaks: list[Leak]) -> list[str]:
         "The move to play instead was the computer's choice in most of the games that reached the position.",
         table(["Position after", "Reached in", "Costly move", "Play instead", "Win-chance points lost, on average"], rows),
     ]
-
-
-def _board(fen: str, white: bool) -> str:
-    """Link to a board without an engine, seen from the player's side."""
-    return f"https://lichess.org/editor/{fen.replace(' ', '_')}?color={'white' if white else 'black'}"
 
 
 def _numbers(context: Context) -> list[str]:
@@ -556,7 +518,7 @@ def _numbers(context: Context) -> list[str]:
 
     if context.reached_winning:
         blocks.append(
-            f"You reached a winning position in {_games(context.reached_winning)} and did not win "
+            f"You reached a winning position in {count_games(context.reached_winning)} and did not win "
             f"{context.winning_not_won} of them. Winning means a win chance of 80% or more on your turn."
         )
     early = sorted(context.early_resignations, key=lambda g: g.final_win_chance, reverse=True)
@@ -566,14 +528,10 @@ def _numbers(context: Context) -> list[str]:
             for g in early[:RESIGNATIONS_SHOWN]
         )
         blocks.append(
-            f"You resigned early in {len(early)} of the {_games(context.resignations)} you resigned: "
+            f"You resigned early in {len(early)} of the {count_games(context.resignations)} you resigned: "
             f"your win chance was still 35% or more. For example: {links}."
         )
     return blocks
-
-
-def _games(count: int) -> str:
-    return f"{count} game" + ("" if count == 1 else "s")
 
 
 def _percent(score: Score) -> str:
