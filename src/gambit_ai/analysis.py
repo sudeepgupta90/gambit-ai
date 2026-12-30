@@ -1,0 +1,175 @@
+"""Evaluate games with Stockfish."""
+
+import io
+import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+import chess
+import chess.engine
+import chess.pgn
+
+from gambit_ai.chesscom import Game
+from gambit_ai.scoring import win_chance
+from gambit_ai.store import PositionEval, Store
+
+DEPTH = 12
+DEEP_DEPTH = 16
+COSTLY_LOSS = 5  # points of win chance that earn a move a deeper look
+MIN_PLIES = 10
+MATE_CP = 10000
+OPTIONS = {"Threads": 1, "Hash": 64}
+
+
+class Engine:
+    """A Stockfish process. Use one per game, so that each starts with a clean hash."""
+
+    def __init__(self, path: str):
+        self.engine = chess.engine.SimpleEngine.popen_uci(path)
+        try:
+            self.engine.configure(OPTIONS)
+            self.name = self.engine.id["name"]
+        except BaseException:
+            self.engine.close()
+            raise
+
+    def __enter__(self) -> "Engine":
+        return self
+
+    def __exit__(self, *exc_info) -> None:
+        # Kills the process without waiting for a search, and is safe to call from another thread.
+        self.engine.close()
+
+    def evaluate(self, board: chess.Board, depth: int) -> tuple[int, str | None]:
+        """Score for the side to move, and the best move."""
+        cp = _final_cp(board)
+        if cp is not None:
+            return cp, None
+        # A new `game` makes python-chess send ucinewgame.
+        info = self.engine.analyse(board, chess.engine.Limit(depth=depth), game=self)
+        score = info["score"].relative
+        if score.is_mate():
+            cp = MATE_CP if score > chess.engine.Cp(0) else -MATE_CP
+        else:
+            cp = score.score()
+        return cp, info["pv"][0].uci() if info.get("pv") else None
+
+
+def settings_key(engine_name: str) -> str:
+    return f"{engine_name} {DEPTH}/{DEEP_DEPTH}"
+
+
+def ply_count(game: Game) -> int:
+    parsed = chess.pgn.read_game(io.StringIO(game.pgn))
+    return 0 if parsed is None else sum(1 for _ in parsed.mainline_moves())
+
+
+def evaluate_game(game: Game, evaluate) -> list[PositionEval]:
+    """Evaluate every position, then look deeper around the player's costly moves."""
+    parsed = _parse(game)
+    board = parsed.board()
+    positions = [board.copy()]
+    moves = list(parsed.mainline_moves())
+    for move in moves:
+        board.push(move)
+        positions.append(board.copy())
+
+    def search(ply: int, depth: int) -> PositionEval:
+        cp = _final_cp(positions[ply])
+        if cp is not None:
+            return PositionEval(ply, 0, cp, None)
+        return PositionEval(ply, depth, *evaluate(positions[ply], depth))
+
+    evals = [search(ply, DEPTH) for ply in range(len(positions))]
+
+    costly = set()
+    for ply, move in enumerate(moves):
+        if positions[ply].turn != game.player_is_white or move.uci() == evals[ply].best:
+            continue
+        # The position after the move is scored for the opponent, hence the minus.
+        if win_chance(evals[ply].cp) - win_chance(-evals[ply + 1].cp) >= COSTLY_LOSS:
+            costly |= {ply, ply + 1}
+    for ply in sorted(costly):
+        evals[ply] = search(ply, DEEP_DEPTH)
+    return evals
+
+
+def analyse_games(
+    games: list[Game],
+    store: Store,
+    engine_path: str,
+    workers: int,
+    progress=lambda done, total: None,
+    engine_factory=Engine,
+) -> list[str]:
+    """Evaluate and store the games that need it. Return the IDs of games that failed."""
+    running = set()
+    stopping = threading.Event()
+
+    def engine_name() -> str:
+        with engine_factory(engine_path) as engine:
+            return engine.name
+
+    def analyse(game: Game) -> list[PositionEval]:
+        with engine_factory(engine_path) as engine:
+            running.add(engine)
+            try:
+                if stopping.is_set():  # interrupted while this engine was starting
+                    raise chess.engine.EngineError("interrupted")
+                return evaluate_game(game, engine.evaluate)
+            finally:
+                running.discard(engine)
+
+    pool = ThreadPoolExecutor(max_workers=workers)
+    pending = {}
+    failed = []
+    try:
+        # Even this engine starts in the pool: Ctrl-C while starting one here would leave it open.
+        settings = settings_key(pool.submit(engine_name).result())
+        todo = [g for g in games if store.evals(g.id, settings) is None and _needs_analysis(g)]
+        pending = {pool.submit(analyse, game): game for game in todo}
+        for done, future in enumerate(as_completed(list(pending)), start=1):
+            game = pending[future]
+            try:
+                store.save_evals(game.id, settings, future.result())
+            except (chess.engine.EngineError, TimeoutError, ValueError):
+                failed.append(game.id)
+            del pending[future]
+            progress(done, len(todo))
+    except BaseException:
+        stopping.set()
+        pool.shutdown(wait=False, cancel_futures=True)
+        for engine in running.copy():
+            engine.__exit__(None, None, None)
+        pool.shutdown()
+        # Keep the games that finished but had not been saved yet.
+        for future, game in pending.items():
+            if not future.cancelled() and future.exception() is None:
+                store.save_evals(game.id, settings, future.result())
+        raise
+    finally:
+        pool.shutdown()
+    return failed
+
+
+def _final_cp(board: chess.Board) -> int | None:
+    """Score of a finished position for the side to move, or None if play goes on."""
+    outcome = board.outcome()
+    if outcome is None:
+        return None
+    return 0 if outcome.winner is None else -MATE_CP
+
+
+def _parse(game: Game) -> chess.pgn.Game:
+    parsed = chess.pgn.read_game(io.StringIO(game.pgn))
+    if parsed is None or parsed.errors:
+        raise ValueError(f"Cannot replay the PGN of {game.id}")
+    return parsed
+
+
+def _needs_analysis(game: Game) -> bool:
+    """Long enough, or unreadable, which the analysis then reports as a failure."""
+    try:
+        _parse(game)
+    except ValueError:
+        return True
+    return ply_count(game) >= MIN_PLIES
