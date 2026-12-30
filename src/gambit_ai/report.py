@@ -81,6 +81,8 @@ THEMES = {
     "discovered attack": "discoveredAttack",
     "pin": "pin",
     "promotion": "promotion",
+    "trapped piece": "trappedPiece",
+    "removing the defender": "capturingDefender",
 }
 HINTS = {
     "fork": "Two targets at once",
@@ -88,6 +90,8 @@ HINTS = {
     "discovered attack": "Move one piece to open a line for another",
     "pin": "A piece that cannot move",
     "promotion": "A pawn that wants to become a queen",
+    "trapped piece": "A piece with nowhere to go",
+    "removing the defender": "A piece that guards another",
 }
 CAUSE_HINTS = {
     "missed_mate": "There is a forced checkmate",

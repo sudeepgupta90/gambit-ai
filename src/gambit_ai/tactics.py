@@ -50,14 +50,14 @@ def diagnose(board: chess.Board, move: chess.Move, before: PositionEval, after: 
             ply = next(ply for ply, balance in actual if balance <= -MATERIAL)
             if ply == 1 or _takes_freely(replied, after.line):
                 return Cause("hanging")
-            return Cause("allowed_tactic", _tactic(replied, after.line, ply))
+            return Cause("allowed_tactic", _theme(replied, after.line, ply))
         if kept >= MATERIAL:
             if kept - _taken_back(before, taken) < MATERIAL:
                 return Cause("missed_recapture")
             ply = next(ply for ply, balance in best if balance >= MATERIAL)
             if ply == 1 or _takes_freely(board, before.line):
                 return Cause("missed_material")
-            return Cause("missed_tactic", _tactic(board, before.line, ply))
+            return Cause("missed_tactic", _theme(board, before.line, ply))
     if before.best is not None and is_pawn_break(board, chess.Move.from_uci(before.best)):
         return Cause("missed_break")
     if kept - got < 1:
@@ -205,6 +205,116 @@ def _tactic(board: chess.Board, line: tuple[str, ...], plies: int) -> str | None
     if answered.is_pinned(enemy, second.to_square):
         return "pin"
     return None
+
+
+def _theme(board: chess.Board, line: tuple[str, ...], plies: int) -> str | None:
+    """Name the tactic as `_tactic` does, or else one that pays off later, after nothing but forcing moves."""
+    if name := _tactic(board, line, plies):
+        return name
+    moves = [chess.Move.from_uci(uci) for uci in line]
+    boards = [board]
+    for move in moves:
+        boards.append(boards[-1].copy(stack=False))
+        boards[-1].push(move)
+    last = _main_capture(boards, moves, plies)
+    names = {
+        _theme_of_move(boards, moves, start, last)
+        for start in range(0, last, 2)
+        if all(_is_forcing(boards[ply], moves[ply]) for ply in range(0, start, 2))
+    }
+    return next((name for name in ("fork", "removing the defender", "trapped piece") if name in names), None)
+
+
+def _main_capture(boards: list[chess.Board], moves: list[chess.Move], plies: int) -> int:
+    """Half-move at which the side to move first takes the most, or 0 if that is the first move or no piece."""
+    best, gain = 0, MATERIAL - 1
+    for ply in range(0, plies, 2):
+        square = moves[ply].to_square
+        won = _value(boards[ply], square)
+        if won < PIECE:
+            continue
+        if ply + 1 < len(moves) and moves[ply + 1].to_square == square:
+            won -= _value(boards[ply + 1], square)
+        if ply and moves[ply - 1].to_square == square:
+            won -= _value(boards[ply - 1], square)
+        if won > gain:
+            best, gain = ply, won
+    return best
+
+
+def _theme_of_move(boards: list[chess.Board], moves: list[chess.Move], start: int, last: int) -> str | None:
+    """Name how the move at `start` prepares the capture at `last`."""
+    before, after = boards[start], boards[start + 1]
+    hit, capture = moves[start].to_square, moves[last]
+    between = moves[start + 1:last]
+    stayed = all(hit not in (move.from_square, move.to_square) for move in between)
+    victim = capture.to_square
+    for move in reversed(between[::2]):  # follow the piece back to where it stood
+        if move.to_square == victim:
+            victim = move.from_square
+
+    if victim == capture.to_square:
+        targets = [square for square in after.attacks(hit) if _threatens(after, hit, square)]
+        if stayed and capture.from_square == hit and len(targets) >= 2 and victim in targets:
+            return "fork"
+        defenders = before.attackers(after.turn, victim)
+        if (
+            len(defenders) == 1
+            and before.is_legal(chess.Move(capture.from_square, victim))
+            and not boards[last].is_attacked_by(after.turn, victim)
+        ):
+            defender = defenders.pop()
+            reply = moves[start + 1]
+            chased = reply.from_square == defender and reply.to_square != hit and not after.is_check()
+            attacked = defender in after.attacks(hit) and _threatens(after, hit, defender)
+            if defender == hit or (chased and attacked):
+                return "removing the defender"
+    if _is_trapped(after, victim):
+        return "trapped piece"
+    return None
+
+
+def _is_forcing(board: chess.Board, move: chess.Move) -> bool:
+    """Whether the move is a check, a capture or a threat to take something."""
+    if board.is_capture(move) or board.gives_check(move):
+        return True
+    after = board.copy(stack=False)
+    after.push(move)
+    return any(_threatens(after, move.to_square, square) for square in after.attacks(move.to_square))
+
+
+def _is_trapped(board: chess.Board, square: chess.Square) -> bool:
+    """Whether the piece on `square`, whose side is to move, is attacked and loses material wherever it goes."""
+    if board.is_check() or board.is_pinned(board.turn, square) or _value(board, square) < PIECE:
+        return False
+    if not any(_threatens(board, attacker, square) for attacker in board.attackers(not board.turn, square)):
+        return False
+    for move in board.legal_moves:
+        if move.from_square != square:
+            continue
+        moved = board.copy(stack=False)
+        moved.push(move)
+        defended = moved.is_attacked_by(board.turn, move.to_square)
+        losses = [
+            _value(moved, move.to_square) - (_value(moved, reply.from_square) if defended else 0)
+            for reply in moved.legal_moves
+            if reply.to_square == move.to_square
+        ]
+        if max(losses, default=0) - _value(board, move.to_square) < MATERIAL:
+            return False
+    return True
+
+
+def _threatens(board: chess.Board, attacker: chess.Square, square: chess.Square) -> bool:
+    """Whether the piece on `attacker`, which attacks `square`, could win something there."""
+    piece = board.piece_at(attacker)
+    # A king can only take what is undefended, so nothing is worth more than it.
+    value = math.inf if piece.piece_type == chess.KING else PIECE_VALUES[piece.piece_type]
+    return _is_target(board, square, not piece.color, value)
+
+
+def _value(board: chess.Board, square: chess.Square) -> int:
+    return PIECE_VALUES.get(board.piece_type_at(square), 0)
 
 
 def _is_target(board: chess.Board, square: chess.Square, enemy: chess.Color, attacker: float) -> bool:

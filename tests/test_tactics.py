@@ -33,8 +33,12 @@ def cause(fen, move, best_line, reply_line, mate=None, reply_mate=None, taken=No
     ("discovered attack", "3q2k1/7p/8/8/8/3B4/8/3R2K1 w - - 0 1", "d3h7 g8h7 d1d8 h7g6"),
     ("pin", "4k3/p3n3/8/3P4/8/8/8/4R1K1 w - - 0 1", "d5d6 a7a6 d6e7 a6a5"),
     ("promotion", "7k/8/P7/8/8/8/8/K7 w - - 0 1", "a6a7 h8g7 a7a8q g7f6"),
-    # The knight is trapped, which is not one of the names.
-    (None, "n7/7k/2K5/8/8/8/8/1R6 w - - 0 1", "b1b8 h7g7 b8a8 g7f6"),
+    # The first check only leads the knight to the fork.
+    ("fork", "r7/4k3/8/8/8/2N5/8/6K1 w - - 0 1", "c3d5 e7d7 d5b6 d7c7 b6a8 c7b7"),
+    ("trapped piece", "n7/7k/2K5/8/8/8/8/1R6 w - - 0 1", "b1b8 h7g7 b8a8 g7f6"),
+    # The knight on f6 guards d5. It is taken in one case and driven away in the other.
+    ("removing the defender", "6k1/6p1/5n2/3r4/8/2N5/8/5RK1 w - - 0 1", "f1f6 g7f6 c3d5 g8f7"),
+    ("removing the defender", "6k1/8/5n2/3b4/6P1/8/8/3R2K1 w - - 0 1", "g4g5 f6h7 d1d5 h7f8"),
 ])
 def test_missed_tactics_are_named(name, fen, line):
     board = chess.Board(fen)
@@ -52,6 +56,26 @@ def test_a_less_valuable_piece_in_front_is_not_a_skewer():
 def test_a_tactic_set_up_later_in_the_line_is_not_named():
     line = "g1f1 h7h6 " + FORK_LINE
     assert cause("r3k3/7p/8/1N6/8/8/8/6K1 w - - 0 1", "g1h1", line, "") == Cause("missed_tactic", None)
+
+
+def test_a_piece_that_can_get_away_is_not_trapped():
+    fen = "n7/7k/8/8/8/8/8/1R4K1 w - - 0 1"  # nothing guards c7
+    assert cause(fen, "g1f1", "b1b8 h7g7 b8a8 g7f6", "") == Cause("missed_tactic", None)
+
+
+def test_a_piece_with_a_second_defender_has_not_lost_its_defender():
+    fen = "3r2k1/6p1/5n2/3q4/8/2N5/8/5RK1 w - - 0 1"  # the rook guards d5 too
+    assert cause(fen, "g1h2", "f1f6 g7f6 c3d5 d8d5 g1f2", "") == Cause("missed_tactic", None)
+
+
+def test_a_defender_that_leaves_by_itself_was_not_removed():
+    fen = "6k1/8/5n2/3b4/8/8/P7/3R2K1 w - - 0 1"
+    assert cause(fen, "g1f1", "a2a3 f6h7 d1d5 h7f8", "") == Cause("missed_tactic", None)
+
+
+def test_newer_names_are_not_used_for_chances():
+    line = "b1b8 h7g7 b8a8 g7f6"
+    assert find("n7/7k/2K5/8/8/8/8/1R6 w - - 0 1", line, cp=500, second=0) == "other tactic"
 
 
 def test_allowing_a_tactic():

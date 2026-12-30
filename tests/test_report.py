@@ -161,6 +161,17 @@ def test_try_these_shows_the_board_without_the_answer():
     assert "d5" not in section.replace("game/live", "")
 
 
+@pytest.mark.parametrize("tactic, theme, hint", [
+    ("trapped piece", "trappedPiece", "A piece with nowhere to go"),
+    ("removing the defender", "capturingDefender", "A piece that guards another"),
+])
+def test_newer_tactics_have_puzzles_and_a_hint(tactic, theme, hint):
+    text = report(facts(*causes("missed_tactic", 5, tactic=tactic)))
+    assert f"https://lichess.org/training/{theme})" in text
+    assert f"By kind: {tactic} 5." in text
+    assert f"| {hint} |" in text
+
+
 def test_black_gets_the_board_from_blacks_side():
     move = fact(loss=12.0, cause=Cause("missed_mate"), game=game(player_is_white=False), fen="8/8/8/8/8/8/8/8 b - - 0 9")
     text = report(facts(move, player_is_white=False))
