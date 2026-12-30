@@ -162,3 +162,8 @@ def test_openings():
 
     games[0] = facts(fact(move_number=11, win_before=54.4))
     assert "win chance at move 11: 54%" in report(*games)
+
+
+def test_hanging_is_about_material_won_not_who_is_ahead():
+    text = report(hanging(5))
+    assert "let your opponent win material worth at least 2 pawns more than you had just taken" in text

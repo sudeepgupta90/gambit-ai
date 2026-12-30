@@ -16,7 +16,7 @@ INTRO = (
 # For each pattern: what it means, and what its count is out of.
 PATTERNS = {
     "hanging": (
-        "A mistake that let your opponent get ahead in material by 2 pawns' worth or more.",
+        "A mistake that let your opponent win material worth at least 2 pawns more than you had just taken.",
         "moves you played",
     ),
     "missed_material": (
