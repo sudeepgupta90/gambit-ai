@@ -374,15 +374,10 @@ def _cases(theme: Theme) -> int:
 
 
 def _theme_to_study(theme: Theme) -> str:
-    parts = [f"missed this {count_times(theme.missed)}"] if theme.missed else []
-    if theme.allowed:
-        parts.append(f"allowed it {count_times(theme.allowed)}")
-    if theme.name == CENTRE:
-        parts = [f"missed such a push {count_times(theme.missed)}"]
-    text = (
-        f"**{theme.name}.** {MEANINGS[theme.name]} You {' and '.join(parts)}. "
-        f"Your opponents: {theme.opponents} time{'' if theme.opponents == 1 else 's'} in all."
-    )
+    missed = "missed such a push" if theme.name == CENTRE else "missed this"
+    sides = [(missed, theme.missed, theme.opponents_missed), ("allowed it", theme.allowed, theme.opponents_allowed)]
+    parts = [f"{did} {count_times(mine)} (your opponents {theirs})" for did, mine, theirs in sides if mine or theirs]
+    text = f"**{theme.name}.** {MEANINGS[theme.name]} You {' and '.join(parts)}."
     if theme.opening:
         name, colour = theme.opening
         text += (

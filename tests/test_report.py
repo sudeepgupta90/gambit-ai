@@ -483,8 +483,7 @@ def test_themes_to_study():
     text = render(fork, 180, [], "sample", "all")
     section = text.split("## Themes to study\n")[1].split("\n## ")[0]
     assert "**Forks.**" in section
-    assert "You missed this 10 times." in section
-    assert "Your opponents: 0 times" in section
+    assert "You missed this 10 times (your opponents 0)." in section
     assert section.count("https://lichess.org/editor/") == 3
     assert "you missed it with Qd2. Better was d5" in section
     assert "Recognise it" in section and "other side" in section
@@ -511,15 +510,31 @@ def test_a_theme_says_what_was_allowed_and_where_it_stands_out():
     games += [facts(number=n) for n in range(100, 151)]
     games.append(GameFacts(game(200), [], [], 50.0, False, caro))
     section = render(games, 180, [], "sample", "all").split("## Themes to study\n")[1].split("\n## ")[0]
-    assert "You allowed it 12 times." in section and "missed" not in section.split("**One way")[0]
+    assert "You allowed it 12 times (your opponents 0)." in section and "missed" not in section.split("**One way")[0]
     assert "you allowed it with Qd2. Better was d5" in section
     assert "it came up in 12 of those 13 games" in section
+
+
+def test_a_theme_compares_each_side_with_the_opponents():
+    def games(key, theirs):
+        return [
+            facts(fact(game=game(n), loss=12.0, cause=Cause(key)), opponent=causes(theirs, 2), number=n)
+            for n in range(1, 11)
+        ]
+
+    def section(played):
+        return render(played, 180, [], "sample", "all").split("## Themes to study\n")[1]
+
+    both = section(games("missed_material", "hanging"))
+    assert "You missed this 10 times (your opponents 0) and allowed it 0 times (your opponents 20)." in both
+    both = section(games("hanging", "missed_material"))
+    assert "You missed this 0 times (your opponents 20) and allowed it 10 times (your opponents 0)." in both
 
 
 def test_centre_pushes_have_their_own_wording():
     pushes = [facts(fact(loss=12.0, best="d4", cause=Cause("no_material")), number=n) for n in range(1, 11)]
     section = render(pushes, 180, [], "sample", "all").split("## Themes to study\n")[1]
-    assert "You missed such a push 10 times." in section
+    assert "You missed such a push 10 times (your opponents 0)." in section
 
 
 def test_no_themes_section_without_a_theme():

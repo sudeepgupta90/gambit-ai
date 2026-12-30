@@ -42,7 +42,8 @@ class Theme:
     missed: int
     allowed: int  # what the player's move let the opponent do
     games: int
-    opponents: int
+    opponents_missed: int
+    opponents_allowed: int
     examples: list[MoveFact]  # the costliest, from different games
     opening: tuple[str, str] | None  # its name and the player's colour, if the theme stands out there
     opening_games: int  # with the theme
@@ -59,7 +60,9 @@ def find_themes(games: list[GameFacts], shown: Collection[tuple[str, int]] = ())
         for move in facts.moves:
             if name := theme_of(move):
                 cases[name].append((facts, move))
-        opponents.update(name for move in facts.opponent_moves if (name := theme_of(move)))
+        opponents.update(
+            (name, move.cause.key in ALLOWED) for move in facts.opponent_moves if (name := theme_of(move))
+        )
     themes = []
     for name, found in cases.items():
         seen = {facts.game.id for facts, _ in found}
@@ -67,7 +70,10 @@ def find_themes(games: list[GameFacts], shown: Collection[tuple[str, int]] = ())
             continue
         allowed = sum(move.cause.key in ALLOWED for _, move in found)
         fresh = worst_per_game(games, lambda move: theme_of(move) == name and (move.game.id, move.ply) not in shown)
-        theme = Theme(name, len(found) - allowed, allowed, len(seen), opponents[name], fresh[:EXAMPLES], *_opening(games, seen))
+        theirs = opponents[name, False], opponents[name, True]
+        theme = Theme(
+            name, len(found) - allowed, allowed, len(seen), *theirs, fresh[:EXAMPLES], *_opening(games, seen)
+        )
         themes.append((sum(move.loss for _, move in found), theme))
     themes.sort(key=lambda pair: pair[0], reverse=True)
     return [theme for _, theme in themes]

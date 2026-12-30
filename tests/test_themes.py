@@ -68,7 +68,7 @@ def test_missed_allowed_and_opponents_are_counted():
     games = in_games(6, "missed_tactic", "fork") + in_games(4, "allowed_tactic", "fork", first=7)
     games.append(facts(number=30, opponent=[mistake("allowed_tactic", "fork", 30)]))
     [theme] = find_themes(games)
-    assert (theme.missed, theme.allowed, theme.opponents) == (6, 4, 1)
+    assert (theme.missed, theme.allowed, theme.opponents_missed, theme.opponents_allowed) == (6, 4, 0, 1)
 
 
 @pytest.mark.parametrize("key", ["hanging", "allowed_mate", "allowed_tactic"])
