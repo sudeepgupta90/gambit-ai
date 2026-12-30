@@ -21,6 +21,9 @@ gambit = "gambit_ai.cli:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+gambit_ai = ["data/*.tsv"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = ["engine: needs a Stockfish binary"]
