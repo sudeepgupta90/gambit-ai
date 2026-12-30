@@ -471,14 +471,15 @@ def _lesson(lesson: Lesson, games: int) -> list[str]:
     path, fix = lesson.path, lesson.fix
     idea = path.idea
     if path.plan:
-        idea += f" You played ...{path.plan} by move {PLAN_BY_MOVE} in {lesson.plan_games} of your {_games(games)}."
+        idea += f" You played these three moves in this order by move {PLAN_BY_MOVE} in {lesson.plan_games} of your {_games(games)}."
     parts = [
         ("The idea", idea),
         ("Line to know", path.line),
         ("Watch out", path.watch_out),
         ("Practise", f"solve 10 of [these puzzles]({path.puzzles})."),
-        ("Model game", f"{path.model_game}."),
     ]
+    if path.model_game:
+        parts.append(("Model game", f"{path.model_game}."))
     if fix:
         board = f"[this position]({_board(fix.fen, fix.white)})"
         change = f"you have gone wrong with {fix.played} in {board}, which comes after {fix.moves}. Play {fix.better} there."

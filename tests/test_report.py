@@ -440,13 +440,15 @@ def test_learn_one_opening_move():
 
 def stages(known=300, early=300, middlegame=300):
     """One game with enough moves in each stage; the named opening ends after 5 half-moves."""
-    def moves(loss):
+    def moves(loss, known=300, early=300, middlegame=300):
         return (
-            [fact(ply=0, move_number=1, phase="opening", loss=loss)] * known
-            + [fact(ply=10, move_number=6, phase="opening", loss=3 * loss)] * early
+            [fact(ply=4, move_number=3, phase="opening", loss=loss)] * known
+            + [fact(ply=5, move_number=3, phase="opening", loss=3 * loss)] * early
             + [fact(loss=6 * loss)] * middlegame
         )
-    return [facts(*moves(1.0), opponent=moves(1.5))] + [facts()] * 9
+
+    theirs = moves(1.5)
+    return [facts(*moves(1.0, known, early, middlegame), opponent=theirs)] + [facts()] * 9
 
 
 def test_openings_say_what_a_move_costs_at_each_stage():
