@@ -1,0 +1,12 @@
+# Python
+__pycache__/
+.venv/
+*.egg-info/
+.pytest_cache/
+
+# Local data: downloaded games, analysis database, engine binary
+/data/
+/engines/
+
+# Secrets
+.env
