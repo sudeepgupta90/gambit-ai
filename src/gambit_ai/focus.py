@@ -15,7 +15,8 @@ from gambit_ai.paths import PATHS
 from gambit_ai.patterns import MIN_OCCURRENCES, TITLES, Pattern
 
 DAYS = 7  # long enough to practise one thing, short enough not to get bored
-FORMAT = 2  # of the stored file; raise it when the fields change
+FORMAT = 3  # of the stored file; raise it when the fields change
+NO_HISTORY = 2  # the format before the history was added, which is still read
 
 
 @dataclass(frozen=True)
@@ -56,6 +57,14 @@ class Focus:
 
 
 @dataclass(frozen=True)
+class Chosen:
+    """A focus and the first day of the week it was chosen for."""
+
+    focus: Focus
+    started: date
+
+
+@dataclass(frozen=True)
 class Week:
     focus: Focus | None  # None for the general plan, which is never stored
     started: date
@@ -63,6 +72,7 @@ class Week:
     task: Task | None = None
     positions: tuple[Place, ...] = ()
     seen: tuple[Place, ...] = ()  # the positions of this week and of those before
+    history: tuple[Chosen, ...] = ()  # one for each week with a focus, this one last
 
     @property
     def last_day(self) -> date:
@@ -99,7 +109,7 @@ def load_week(path: Path) -> Week | None:
 
 def save_week(path: Path, week: Week) -> None:
     """Store the week in one step, so that a crash or another run cannot leave half a file."""
-    data = {"version": FORMAT} | asdict(week) | {"started": week.started.isoformat()}
+    data = {"version": FORMAT} | asdict(week)
     if week.task:
         [kind] = [name for name, task in TASKS.items() if isinstance(week.task, task)]
         data["task"]["kind"] = kind
@@ -107,7 +117,7 @@ def save_week(path: Path, week: Week) -> None:
     handle, unfinished = tempfile.mkstemp(dir=path.parent, prefix=f"{path.name}.")
     try:
         with open(handle, "w", encoding="utf-8") as file:
-            json.dump(data, file, indent=2)
+            json.dump(data, file, indent=2, default=date.isoformat)
         os.replace(unfinished, path)
     except BaseException:
         os.unlink(unfinished)
@@ -116,17 +126,23 @@ def save_week(path: Path, week: Week) -> None:
 
 def _week(data: dict) -> Week:
     """Return the week in this data, or raise an error if anything in it is wrong."""
-    number = data["number"]
-    if data["version"] != FORMAT or type(number) is not int or number < 1:
+    number, version = data["number"], data["version"]
+    if version not in (NO_HISTORY, FORMAT) or type(number) is not int or number < 1:
         raise ValueError("unknown format")
+    running = _chosen(data["focus"], data["started"])
     return Week(
-        _focus(**data["focus"]),
-        date.fromisoformat(data["started"]),
+        running.focus,
+        running.started,
         number,
         _task(**data["task"]) if data["task"] else None,
         _places(data["positions"]),
         _places(data["seen"]),
+        (running,) if version == NO_HISTORY else tuple(_chosen(**chosen) for chosen in data["history"]),
     )
+
+
+def _chosen(focus: dict, started: str) -> Chosen:
+    return Chosen(_focus(**focus), date.fromisoformat(started))
 
 
 def _focus(kind: str, cause: str | None = None, change: dict | None = None) -> Focus:

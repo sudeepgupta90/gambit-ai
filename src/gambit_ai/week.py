@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from gambit_ai.facts import GameFacts, MoveFact
-from gambit_ai.focus import Change, Focus, Learn, Place, Replay, Task, Week, change_from, choose_focus
+from gambit_ai.focus import Change, Chosen, Focus, Learn, Place, Replay, Task, Week, change_from, choose_focus
 from gambit_ai.learning import Point, find_points, turning_points
 from gambit_ai.lines import Leak, find_leaks
 from gambit_ai.patterns import (
@@ -59,7 +59,11 @@ def start_week(found: Findings, focus: Focus | None, before: Week | None, today:
     number = before.number + 1 if before else 1
     task = _pick_task(focus, found, number)
     positions, seen = _pick_positions(focus, found, task, before.seen if before else ())
-    return Week(focus, today, number, task, positions, seen)
+    # A focus replaced on its first day was never worked on.
+    history = tuple(chosen for chosen in before.history if chosen.started < today) if before else ()
+    if focus:
+        history += (Chosen(focus, today),)
+    return Week(focus, today, number, task, positions, seen, history)
 
 
 def same_squares(fen: str, other: str) -> bool:

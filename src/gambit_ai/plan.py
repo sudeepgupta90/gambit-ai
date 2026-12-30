@@ -95,7 +95,7 @@ def _focus(focus: Focus | None, found: Findings) -> list[str]:
             "Here is a light general plan. When you have played more games, run the same command again: "
             "once something stands out, you get one focus for a week."
         ]
-    lead, why = {"mistake": _mistake, "wins": _wins, "opening": _opening}[focus.kind](focus, found)
+    why = {"mistake": _mistake, "wins": _wins, "opening": _opening}[focus.kind](focus, found)
     if not why:
         why = (
             "The games looked at today do not give clear numbers for this. "
@@ -103,14 +103,20 @@ def _focus(focus: Focus | None, found: Findings) -> list[str]:
         )
     elif len(found.games) < SMALL_SAMPLE and focus.kind != "opening":
         why += f" There are only {count_games(len(found.games))} to go by, so take this as a hint."
-    return ["## Your focus this week", f"**{lead}** {why}"]
+    return ["## Your focus this week", f"**{lesson(focus)}** {why}"]
 
 
-def _mistake(focus: Focus, found: Findings) -> tuple[str, str]:
-    lead = LESSONS[focus.cause]
+def lesson(focus: Focus) -> str:
+    """Say in one sentence what to work on."""
+    if focus.kind == "opening":
+        return f"Play {focus.change.better} instead of {focus.change.played} in {_position(focus.change)}."
+    return LESSONS[focus.cause] if focus.kind == "mistake" else "Turn winning positions into wins."
+
+
+def _mistake(focus: Focus, found: Findings) -> str:
     pattern = next((p for p in found.ranked if p.key == focus.cause), None)
     if pattern is None:
-        return lead, ""
+        return ""
     theirs = f"did it {count_times(pattern.opponents)} in the same games" if pattern.opponents else "did not do it at all"
     why = (
         f"Your mistake: {MISTAKES[focus.cause]}. You did this {count_times(pattern.occurrences)} in "
@@ -131,14 +137,13 @@ def _mistake(focus: Focus, found: Findings) -> tuple[str, str]:
         why += (
             f" Of the {len(TITLES)} kinds of mistake that a plan can work on, this one cost you the most winning chances."
         )
-    return lead, why
+    return why
 
 
-def _wins(focus: Focus, found: Findings) -> tuple[str, str]:
-    lead = "Turn winning positions into wins."
+def _wins(focus: Focus, found: Findings) -> str:
     point = next((p for p in found.points if isinstance(p, WinsGivenAway)), None)
     if point is None:
-        return lead, ""
+        return ""
     why = (
         f"You had a clearly winning position, by the computer's estimate, in {count_games(point.reached)}. "
         f"You did not win {point.games} of them."
@@ -153,14 +158,12 @@ def _wins(focus: Focus, found: Findings) -> tuple[str, str]:
             f" The mistake that gave the win away most often: {MISTAKES[point.cause]}, "
             f"in {point.cause_games} of the {point.games}."
         )
-    return lead, why
+    return why
 
 
-def _opening(focus: Focus, found: Findings) -> tuple[str, str]:
-    change = focus.change
-    lead = f"Play {change.better} instead of {change.played} in {_position(change)}."
-    leak = _current(change, found)
-    return lead, _costly_move(leak) if leak else ""
+def _opening(focus: Focus, found: Findings) -> str:
+    leak = _current(focus.change, found)
+    return _costly_move(leak) if leak else ""
 
 
 def _costly_move(leak: Leak) -> str:

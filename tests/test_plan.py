@@ -6,7 +6,7 @@ from test_learning import thrown
 from test_paths import ADVANCE, plan as caro_game
 from test_report import fact, facts
 
-from gambit_ai.focus import Change, Focus, Week
+from gambit_ai.focus import Change, Chosen, Focus, Week
 from gambit_ai.patterns import TITLES
 from gambit_ai.plan import render_plan
 from gambit_ai.tactics import Cause
@@ -424,3 +424,24 @@ def test_the_general_plan_asks_for_the_costliest_missed_wins():
 def test_the_same_move_in_another_position_does_not_count():
     elsewhere = [opening_slip(n, fen="8/8/8/8/8/8/k7/K7 w - - 0 4") for n in range(1, 7)]
     assert "You reached" not in written(elsewhere, OPENING)
+
+
+def test_each_week_adds_its_focus_to_the_history():
+    found = find([slip(n) for n in range(5)])
+    first = start_week(found, Focus("wins"), None, START)
+    assert first.history == (Chosen(Focus("wins"), START),)
+    second = start_week(found, OPENING, first, START + timedelta(days=9))
+    assert second.history == (*first.history, Chosen(OPENING, START + timedelta(days=9)))
+
+
+def test_a_focus_replaced_on_its_first_day_is_not_history():
+    found = find([slip(n) for n in range(5)])
+    first = start_week(found, Focus("wins"), None, START)
+    second = start_week(found, OPENING, first, START + timedelta(days=2))
+    third = start_week(found, Focus("mistake", "hanging"), second, START + timedelta(days=2))
+    assert third.history == (*first.history, Chosen(Focus("mistake", "hanging"), START + timedelta(days=2)))
+
+
+def test_a_general_plan_is_not_history():
+    first = start_week(find([]), Focus("wins"), None, START)
+    assert start_week(find([]), None, first, START + timedelta(days=9)).history == first.history

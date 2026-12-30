@@ -5,7 +5,7 @@ from datetime import date
 import pytest
 from test_learning import after_ten, fact, facts, thrown
 
-from gambit_ai.focus import Change, Focus, Learn, Replay, Week, choose_focus, load_week, save_week
+from gambit_ai.focus import Change, Chosen, Focus, Learn, Replay, Week, choose_focus, load_week, save_week
 from gambit_ai.learning import EarlyResignations, FineOpenings, OpeningMove, SlowOpening, find_points
 from gambit_ai.lines import Leak, find_leaks
 from gambit_ai.patterns import find_chances, find_patterns, summarise
@@ -69,7 +69,8 @@ def test_the_last_day():
 @pytest.mark.parametrize("task", [None, CHANGE, LESSON, Replay("https://www.chess.com/game/live/1", True)])
 def test_a_week_is_stored_and_read_back(tmp_path, focus, task):
     path = tmp_path / "plans" / "alice.json"
-    week = Week(focus, START, 3, task, (("a", 4), ("b", 7)), (("c", 1), ("a", 4), ("b", 7)))
+    history = (Chosen(Focus("wins"), date(2026, 12, 24)), Chosen(focus, START))
+    week = Week(focus, START, 3, task, (("a", 4), ("b", 7)), (("c", 1), ("a", 4), ("b", 7)), history)
     save_week(path, week)
     assert load_week(path) == week
     assert [file.name for file in path.parent.iterdir()] == ["alice.json"]
@@ -102,8 +103,15 @@ def test_two_runs_at_once_do_not_disturb_each_other(tmp_path, monkeypatch):
     assert load_week(path) == WEEK
 
 
+def test_a_file_from_before_the_history_keeps_its_week(tmp_path):
+    path = tmp_path / "alice.json"
+    path.write_text(json.dumps({name: value for name, value in GOOD.items() if name != "history"} | {"version": 2}))
+    places = (("a", 4),)
+    assert load_week(path) == Week(HANGING, START, 1, None, places, places, (Chosen(HANGING, START),))
+
+
 GOOD = {
-    "version": 2, "started": "2026-12-31", "number": 1, "task": None, "positions": [["a", 4]], "seen": [["a", 4]],
+    "version": 3, "history": [{"focus": {"kind": "mistake", "cause": "hanging"}, "started": "2026-12-31"}], "started": "2026-12-31", "number": 1, "task": None, "positions": [["a", 4]], "seen": [["a", 4]],
     "focus": {"kind": "mistake", "cause": "hanging", "change": None},
 }
 MOVE = {"fen": FEN, "played": "a4", "better": "Nf3", "moves": "1. e4 e5"}
@@ -128,7 +136,9 @@ def test_a_good_file_is_read(tmp_path, change):
 
 
 @pytest.mark.parametrize("change", [
-    {"version": 1}, {"version": None}, {"started": "soon"}, {"started": None}, {"started": 20261231},
+    {"version": 1}, {"version": 4}, {"version": None}, {"history": None}, {"history": [5]},
+    {"history": [{"focus": {"kind": "sleep"}, "started": "2026-12-31"}]},
+    {"history": [{"focus": {"kind": "wins"}, "started": "soon"}]}, {"history": [{"focus": {"kind": "wins"}}]}, {"started": "soon"}, {"started": None}, {"started": 20261231},
     {"number": 0}, {"number": "1"}, {"number": True}, {"focus": None}, {"focus": "hanging"}, {"focus": {}},
     {"focus": {"kind": "mistake"}}, {"focus": {"kind": "mistake", "cause": "gone"}},
     {"focus": {"kind": "mistake", "cause": ["hanging"]}}, {"focus": {"kind": "wins", "cause": "gone"}},
