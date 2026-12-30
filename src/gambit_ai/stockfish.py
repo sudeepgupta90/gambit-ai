@@ -23,16 +23,24 @@ class EngineSetupError(Exception):
 
 
 def find_stockfish(configured: Path | None, root: Path) -> Path | None:
-    """The configured path, else engines/stockfish, else the one on PATH."""
+    """The configured path, else engines/stockfish, else the one on PATH. Always absolute."""
     if configured is not None:
         if not configured.is_file():
             raise EngineSetupError(f"No Stockfish at the configured path: {configured}")
-        return configured
+        return _runnable(configured)
     local = root / "engines" / "stockfish"
     if local.is_file():
-        return local
+        return _runnable(local)
     on_path = shutil.which("stockfish")
-    return Path(on_path) if on_path else None
+    return Path(on_path).absolute() if on_path else None
+
+
+def _runnable(path: Path) -> Path:
+    # Absolute, because a bare "stockfish" would be looked up on PATH when launched.
+    path = path.absolute()
+    if not os.access(path, os.X_OK):
+        raise EngineSetupError(f"Stockfish is not executable (try chmod +x): {path}")
+    return path
 
 
 def install_stockfish(root: Path, opener=urllib.request.urlopen, sha256: str = SHA256) -> Path:

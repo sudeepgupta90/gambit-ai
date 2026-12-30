@@ -29,6 +29,12 @@ def test_variants_are_skipped(make_record):
     assert parse_game(make_record(rules="chess960"), "alice") is None
 
 
+def test_games_without_a_pgn_are_skipped(make_record):
+    record = make_record()
+    del record["pgn"]
+    assert parse_game(record, "alice") is None
+
+
 @pytest.mark.parametrize("code, score", [
     ("win", 1.0), ("resigned", 0.0), ("checkmated", 0.0), ("timeout", 0.0), ("abandoned", 0.0),
     ("agreed", 0.5), ("repetition", 0.5), ("stalemate", 0.5), ("insufficient", 0.5),

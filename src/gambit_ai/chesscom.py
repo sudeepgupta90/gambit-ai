@@ -46,8 +46,8 @@ class Game:
 
 
 def parse_game(record: dict, username: str) -> Game | None:
-    """Turn an API record into a Game, or None if it is a chess variant."""
-    if record["rules"] != "chess":
+    """Turn an API record into a Game, or None if it is a chess variant or has no moves."""
+    if record["rules"] != "chess" or "pgn" not in record:
         return None
     is_white = record["white"]["username"].lower() == username.lower()
     player, opponent = record["white"], record["black"]

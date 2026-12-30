@@ -1,0 +1,422 @@
+import logging
+import sys
+from datetime import datetime, timedelta, timezone
+
+import chess.engine
+import pytest
+
+from gambit_ai.chesscom import NetworkError, UnknownPlayer
+from gambit_ai.cli import main
+from gambit_ai.stockfish import EngineSetupError
+
+NOW = datetime(2026, 12, 30, 12, tzinfo=timezone.utc)
+PGN = "1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. c3 Nf6 5. d3 d6 6. O-O O-O 1-0"
+SHORT_PGN = "1. e4 e5 1-0"
+
+
+class FakeChessCom:
+    """Records the months asked for; answers from `months`, or raises."""
+
+    def __init__(self, months=None, errors=None):
+        self.months = months or {}
+        self.errors = errors or {}  # (year, month) or None for every month
+        self.asked = []
+
+    def __call__(self, username, year, month):
+        self.asked.append((year, month))
+        error = self.errors.get((year, month), self.errors.get(None))
+        if error:
+            raise error
+        return self.months.get((year, month), [])
+
+
+class FakeEngines:
+    """Stands in for the Engine class: every position is level."""
+
+    def __init__(self, on_start=lambda: None, on_evaluate=lambda board: None):
+        self.on_start = on_start
+        self.on_evaluate = on_evaluate
+        self.started = []  # paths
+        self.evaluations = 0
+
+    def __call__(self, path):
+        engines = self
+        engines.started.append(path)
+        engines.on_start()
+
+        class Fake:
+            name = "Fake 1"
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc_info):
+                pass
+
+            def evaluate(self, board, depth):
+                engines.on_evaluate(board)
+                engines.evaluations += 1
+                return 0, next(iter(board.legal_moves)).uci()
+
+        return Fake()
+
+
+@pytest.fixture(autouse=True)
+def no_real_stockfish(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+
+
+@pytest.fixture
+def root(tmp_path):
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "config.toml").write_text('username = "alice"\n')
+    engine = tmp_path / "engines" / "stockfish"
+    engine.parent.mkdir()
+    engine.write_text("fake")
+    engine.chmod(0o755)
+    return tmp_path
+
+
+@pytest.fixture
+def record(make_record):
+    def record(number=1, ended=NOW - timedelta(days=2), pgn=PGN, **overrides):
+        return make_record(
+            url=f"https://www.chess.com/game/live/{number}",
+            end_time=int(ended.timestamp()),
+            pgn=pgn,
+            **overrides,
+        )
+
+    return record
+
+
+@pytest.fixture
+def chesscom(record):
+    return FakeChessCom({(2026, 12): [record()]})
+
+
+def run(root, fetch, engines=None, args=(), now=NOW, install=None):
+    def no_install(root):
+        pytest.fail("Stockfish should not be installed")
+
+    return main(
+        ["report", *args],
+        root=root,
+        fetch=fetch,
+        engine_factory=engines or FakeEngines(),
+        install=install or no_install,
+        now=now,
+    )
+
+
+def report_path(root, now=NOW):
+    return root / "data" / "reports" / f"{now.astimezone().date()}.md"
+
+
+def test_report_is_printed_and_saved(root, chesscom, capsys):
+    assert run(root, chesscom) == 0
+
+    out = capsys.readouterr().out
+    assert out == report_path(root).read_text()
+    assert out.startswith("# Your chess report: last 30 days")
+    assert "1 game," in out
+
+
+def test_options_reach_the_report(root, chesscom, capsys):
+    assert run(root, chesscom, args=["--days", "7", "--time-class", "blitz"]) == 0
+
+    assert "No games to report from the last 7 days." in capsys.readouterr().out
+
+
+def test_second_run_uses_stored_results(root, chesscom, capsys):
+    first, second = FakeEngines(), FakeEngines()
+    run(root, chesscom, first)
+    report = capsys.readouterr().out
+
+    assert run(root, chesscom, second) == 0
+
+    assert first.evaluations > 0
+    assert second.evaluations == 0
+    output = capsys.readouterr()
+    assert output.out == report
+    assert "minutes" not in output.err
+
+
+def test_slow_analysis_is_announced_before_it_starts(root, chesscom, capsys):
+    seen = []
+    engines = FakeEngines(on_evaluate=lambda board: seen or seen.append(capsys.readouterr().err))
+
+    run(root, chesscom, engines)
+
+    assert "few minutes" in seen[0]
+
+
+def test_progress_is_a_handful_of_lines(root, record, capsys):
+    fetch = FakeChessCom({(2026, 12): [record(n) for n in range(40)]})
+
+    run(root, fetch, args=["--days", "365"])
+
+    err = capsys.readouterr().err
+    assert len(err.splitlines()) <= 8
+    assert "40/40" in err
+
+
+def test_progress_updates_one_line_on_a_terminal(root, record, capsys, monkeypatch):
+    fetch = FakeChessCom({(2026, 12): [record(n) for n in range(3)]})
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+
+    run(root, fetch)
+
+    assert "\rAnalysed 1/3 games\rAnalysed 2/3 games\rAnalysed 3/3 games\n" in capsys.readouterr().err
+
+
+def test_final_months_are_not_fetched_again(root, chesscom):
+    run(root, chesscom, args=["--days", "40"])
+    chesscom.asked.clear()
+
+    run(root, chesscom, args=["--days", "40"])
+
+    assert (2026, 11) not in chesscom.asked
+
+
+def test_current_month_is_fetched_again(root, chesscom):
+    run(root, chesscom)
+    chesscom.asked.clear()
+
+    run(root, chesscom)
+
+    assert chesscom.asked == [(2026, 12)]
+
+
+@pytest.mark.parametrize("hour_of_2nd, final", [(-1, False), (0, True)])
+def test_a_month_is_final_a_day_after_it_ends_in_utc(root, hour_of_2nd, final):
+    # Given in another timezone, where the date differs from the UTC one.
+    east = timezone(timedelta(hours=10))
+    now = (datetime(2026, 12, 2, tzinfo=timezone.utc) + timedelta(hours=hour_of_2nd)).astimezone(east)
+    fetch = FakeChessCom()
+    run(root, fetch, now=now)
+    assert fetch.asked == [(2026, 11), (2026, 12)]
+    fetch.asked.clear()
+
+    run(root, fetch, now=now)
+
+    assert ((2026, 11) not in fetch.asked) == final
+
+
+def test_report_is_named_after_the_local_date(root, chesscom):
+    now = datetime(2026, 12, 30, 23, 30, tzinfo=timezone.utc)
+
+    run(root, chesscom, now=now)
+
+    assert report_path(root, now).exists()
+
+
+def test_network_down_uses_stored_games(root, chesscom, capsys):
+    run(root, chesscom)
+    capsys.readouterr()
+    chesscom.errors = {None: NetworkError("Could not read games from Chess.com: offline")}
+
+    assert run(root, chesscom) == 0
+
+    out = capsys.readouterr().out
+    assert "newest games may be missing" in out
+    assert "1 game," in out
+
+
+def test_months_downloaded_before_a_failure_are_kept(root, record, capsys):
+    fetch = FakeChessCom(
+        {(2026, 11): [record(1, NOW - timedelta(days=35))]},
+        {(2026, 12): NetworkError("offline")},
+    )
+
+    assert run(root, fetch, args=["--days", "40"]) == 0
+
+    out = capsys.readouterr().out
+    assert "newest games may be missing" in out
+    assert "1 game," in out
+
+
+def test_network_down_with_nothing_stored(root, capsys):
+    fetch = FakeChessCom(errors={None: NetworkError("Could not read games from Chess.com: offline")})
+
+    assert run(root, fetch) == 1
+
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert output.err.splitlines()[1:] == ["Could not read games from Chess.com: offline"]
+
+
+def test_unknown_player(root, chesscom, capsys):
+    run(root, chesscom)  # even with stored games
+    capsys.readouterr()
+    chesscom.errors = {None: UnknownPlayer("alice")}
+
+    assert run(root, chesscom) == 1
+
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert "No Chess.com player named alice" in output.err
+
+
+def test_bad_setting_is_one_line(root, chesscom, capsys):
+    assert run(root, chesscom, args=["--days", "0"]) == 1
+
+    assert len(capsys.readouterr().err.splitlines()) == 1
+    assert chesscom.asked == []
+
+
+def test_no_games_in_window(root, capsys):
+    (root / "engines" / "stockfish").unlink()
+    engines = FakeEngines()
+
+    assert run(root, FakeChessCom(), engines) == 0
+
+    out = capsys.readouterr().out
+    assert "No games to report" in out
+    assert out == report_path(root).read_text()
+    assert engines.started == []
+
+
+def test_variants_and_games_outside_the_window_are_left_out(root, record, capsys):
+    fetch = FakeChessCom(
+        {(2026, 11): [record(1, NOW - timedelta(days=31))], (2026, 12): [record(2, rules="chess960")]}
+    )
+
+    assert run(root, fetch) == 0
+
+    assert "No games to report" in capsys.readouterr().out
+
+
+def test_short_games_are_left_out_quietly(root, record, capsys):
+    fetch = FakeChessCom({(2026, 12): [record(1), record(2, pgn=SHORT_PGN)]})
+
+    assert run(root, fetch) == 0
+
+    out = capsys.readouterr().out
+    assert "1 game," in out
+    assert "could not be analysed" not in out
+
+
+def test_failed_games_are_mentioned(root, record, capsys):
+    def evaluate(board):
+        if board.piece_at(chess.D4):
+            raise chess.engine.EngineError("crashed")
+
+    fetch = FakeChessCom({(2026, 12): [record(1), record(2, pgn="1. d4 d5 2. c4 e6 3. Nc3 Nf6 4. Bg5 Be7 5. e3 O-O")]})
+
+    assert run(root, fetch, FakeEngines(on_evaluate=evaluate)) == 0
+
+    out = capsys.readouterr().out
+    assert "1 game could not be analysed and is not in this report." in out
+    assert "1 game," in out
+
+
+def test_missing_engine_is_installed(root, chesscom, capsys):
+    path = root / "engines" / "stockfish"
+    path.unlink()
+    installs = []
+
+    def install(where):
+        installs.append(where)
+        path.write_text("fake")
+        path.chmod(0o755)
+        return path
+
+    engines = FakeEngines()
+    assert run(root, chesscom, engines, install=install) == 0
+
+    assert installs == [root]
+    assert set(engines.started) == {str(path)}
+    assert "81 MB" in capsys.readouterr().err
+
+
+def test_present_engine_is_not_installed(root, chesscom, capsys):
+    assert run(root, chesscom) == 0  # `run` fails the test if it installs
+
+    assert "81 MB" not in capsys.readouterr().err
+
+
+def test_failed_install(root, chesscom, capsys):
+    (root / "engines" / "stockfish").unlink()
+
+    def install(where):
+        raise EngineSetupError("Could not install Stockfish: disk full")
+
+    assert run(root, chesscom, install=install) == 1
+
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert output.err.splitlines()[-1] == "Could not install Stockfish: disk full"
+
+    # The downloaded games stay stored.
+    chesscom.errors = {None: NetworkError("offline")}
+    path = root / "engines" / "stockfish"
+    path.write_text("fake")
+    path.chmod(0o755)
+    assert run(root, chesscom) == 0
+    assert "1 game," in capsys.readouterr().out
+
+
+def test_bad_configured_engine(root, chesscom, capsys):
+    (root / "data" / "config.toml").write_text('username = "alice"\nstockfish = "nowhere"\n')
+
+    assert run(root, chesscom) == 1
+
+    assert str(root / "nowhere") in capsys.readouterr().err.splitlines()[-1]
+
+
+@pytest.mark.parametrize("error", [OSError("Exec format error"), chess.engine.EngineError("not UCI")])
+def test_engine_that_cannot_start(root, chesscom, capsys, error):
+    def fail():
+        raise error
+
+    assert run(root, chesscom, FakeEngines(on_start=fail)) == 1
+
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert str(error) in output.err.splitlines()[-1]
+    assert "Traceback" not in output.err
+
+
+def test_unusable_database_is_one_line(root, chesscom, capsys):
+    (root / "data" / "gambit.db").mkdir()  # SQLite cannot open a folder
+
+    assert run(root, chesscom) == 1
+
+    err = capsys.readouterr().err
+    assert len(err.splitlines()) == 1
+    assert "gambit.db" in err
+
+
+@pytest.mark.parametrize("stage", ["fetch", "install", "start", "analysis"])
+def test_interrupt_exits_130(root, chesscom, capsys, stage):
+    def interrupt(*args):
+        raise KeyboardInterrupt
+
+    engines, install = FakeEngines(), None
+    if stage == "fetch":
+        chesscom = interrupt
+    elif stage == "install":
+        (root / "engines" / "stockfish").unlink()
+        install = interrupt
+    elif stage == "start":
+        engines = FakeEngines(on_start=interrupt)
+    else:
+        engines = FakeEngines(on_evaluate=interrupt)
+
+    assert run(root, chesscom, engines, install=install) == 130
+
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert "progress is saved" in output.err.splitlines()[-1]
+    assert "Traceback" not in output.err
+
+
+def test_asyncio_warnings_are_not_shown(root, chesscom, monkeypatch):
+    # python-chess runs the engine on asyncio, which warns when Ctrl-C has already killed the process.
+    logger = logging.getLogger("asyncio")
+    monkeypatch.setattr(logger, "level", logging.NOTSET)
+
+    run(root, chesscom)
+
+    assert not logger.isEnabledFor(logging.WARNING)

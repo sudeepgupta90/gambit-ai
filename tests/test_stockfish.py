@@ -3,6 +3,7 @@ import io
 import os
 import platform
 import tarfile
+from pathlib import Path
 from urllib.error import URLError
 
 import pytest
@@ -67,6 +68,27 @@ def test_missing_configured_path_is_an_error(tmp_path):
     missing = tmp_path / "nowhere" / "stockfish"
     with pytest.raises(EngineSetupError, match=str(missing)):
         find_stockfish(missing, tmp_path)
+
+
+def test_found_paths_are_absolute(tmp_path, monkeypatch):
+    make_executable(tmp_path / "bin" / "stockfish")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", "bin")
+    assert find_stockfish(None, Path(".")) == tmp_path / "bin" / "stockfish"
+
+    make_executable(tmp_path / "engines" / "stockfish")
+    assert find_stockfish(None, Path(".")) == tmp_path / "engines" / "stockfish"
+
+    make_executable(tmp_path / "stockfish")
+    assert find_stockfish(Path("stockfish"), Path(".")) == tmp_path / "stockfish"
+
+
+@pytest.mark.parametrize("configured", [True, False])
+def test_file_that_is_not_executable_is_an_error(tmp_path, configured):
+    path = make_executable(tmp_path / "engines" / "stockfish")
+    path.chmod(0o644)
+    with pytest.raises(EngineSetupError, match=str(path)):
+        find_stockfish(path if configured else None, tmp_path)
 
 
 def test_install_extracts_an_executable(tmp_path):
