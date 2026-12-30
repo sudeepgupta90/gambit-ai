@@ -30,6 +30,7 @@ class MoveFact:
     chance: str | None  # the chance to win material or mate that the position offered
     mate_kept: bool  # there was a forced mate, and the move kept one
     fen: str  # the position before the move
+    lead: float | None = None  # points of win chance by which the best move beats the second best, if known
 
 
 @dataclass(frozen=True)
@@ -88,6 +89,7 @@ def derive(game: Game, evals: list[PositionEval]) -> GameFacts:
                 chance=chance(board, position, taken),
                 mate_kept=_mate_kept(move, position, after),
                 fen=board.fen(),
+                lead=_lead(board, position),
             )
         )
         captured = _captured_value(board, move)
@@ -99,6 +101,12 @@ def derive(game: Game, evals: list[PositionEval]) -> GameFacts:
     final_cp = evals[-1].cp if players_turn else -evals[-1].cp
     opening = find_opening(positions) or Opening(game.opening, None, 0)
     return GameFacts(game, moves[player], moves[not player], win_chance(final_cp), players_turn, opening)
+
+
+def _lead(board: chess.Board, position: PositionEval) -> float | None:
+    if board.legal_moves.count() == 1:
+        return 100.0
+    return None if position.second is None else win_chance(position.cp) - win_chance(position.second)
 
 
 def _mate_kept(move: chess.Move, before: PositionEval, after: PositionEval) -> bool:

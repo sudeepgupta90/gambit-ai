@@ -18,12 +18,13 @@ from gambit_ai.analysis import MIN_PLIES, Engine, analyse_games, ply_count, sett
 from gambit_ai.chesscom import Game, NetworkError, UnknownPlayer, fetch_month, months_between, parse_game
 from gambit_ai.config import ConfigError, Settings, load_settings
 from gambit_ai.facts import GameFacts, derive
-from gambit_ai.focus import choose_focus, load_week, save_week, this_week
+from gambit_ai.focus import load_week, save_week
 from gambit_ai.game import render_game
-from gambit_ai.plan import find, render_plan
+from gambit_ai.plan import render_plan
 from gambit_ai.report import render
 from gambit_ai.stockfish import EngineSetupError, find_stockfish, install_stockfish
 from gambit_ai.store import Store
+from gambit_ai.week import find, this_week
 
 FAILURES_SHOWN = 5
 FIRST_RUN = "Analysing your games. A first run can take half an hour. Ctrl-C keeps what is done."
@@ -155,9 +156,9 @@ def _plan(settings: Settings, tools: Tools, new: bool) -> None:
     found, today = find(facts), _today(tools)
     folder, player = tools.root / "data" / "plans", f"{settings.username.lower()}-{settings.time_class}"
     stored = folder / f"{player}.json"
-    choice = choose_focus(found.points, found.ranked)
-    week = this_week(load_week(stored), choice, today, new)
-    save_week(stored, week)
+    week = this_week(found, load_week(stored), today, new)
+    if week.focus:  # otherwise keep the stored one, which knows the positions already shown
+        save_week(stored, week)
     text = render_plan(found, week, settings.days, notices, settings.username, settings.time_class)
     _publish(text, folder / f"{today}-{player}.md", "Plan")
 

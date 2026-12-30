@@ -48,6 +48,7 @@ def fact(**overrides):
         chance=None,
         mate_kept=False,
         fen="r3k3/8/8/1N6/8/8/8/6K1 w - - 0 14",
+        lead=20.0,
     )
     return MoveFact(**fields | overrides)
 

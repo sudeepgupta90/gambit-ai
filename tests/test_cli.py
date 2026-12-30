@@ -597,7 +597,7 @@ def plan_path(root, now=NOW):
 def focuses(monkeypatch):
     """The focus that the games would give; change the list to change it."""
     focuses = [Focus("mistake", "hanging")]
-    monkeypatch.setattr("gambit_ai.cli.choose_focus", lambda points, ranked: focuses[0])
+    monkeypatch.setattr("gambit_ai.week.choose_focus", lambda points, ranked: focuses[0])
     return focuses
 
 
@@ -627,8 +627,10 @@ def test_the_plan_and_the_report_share_games_and_options(root, chesscom, capsys)
 def test_the_focus_is_kept_for_a_week(root, chesscom, capsys, focuses):
     run_plan(root, chesscom)
     focuses[0] = Focus("wins")
-    for days, expected in ((6, HANGING), (7, WINS)):
+    for days, expected in ((6, HANGING), (7, WINS), (8, WINS)):
         capsys.readouterr()
+        if days == 8:
+            focuses[0] = Focus("mistake", "hanging")
         assert run_plan(root, chesscom, now=NOW + timedelta(days=days)) == 0
         assert expected in capsys.readouterr().out
 
@@ -645,15 +647,18 @@ def test_new_chooses_now_and_keeps_that(root, chesscom, capsys, focuses):
     assert WINS in capsys.readouterr().out
 
 
-def test_new_without_anything_to_choose_forgets_the_old_focus(root, chesscom, capsys, focuses):
+def test_a_run_that_finds_no_focus_keeps_the_stored_week(root, chesscom, capsys, focuses):
     run_plan(root, chesscom)
+    [stored] = (root / "data" / "plans").glob("*.json")
+    before = stored.read_text()
     focuses[0] = None
-    run_plan(root, chesscom, "--new")
     capsys.readouterr()
 
-    run_plan(root, chesscom)
+    assert run_plan(root, chesscom, "--new") == 0
+    assert HANGING in capsys.readouterr().out and stored.read_text() == before
 
-    assert "Nothing stands out" in capsys.readouterr().out
+    assert run_plan(root, chesscom, now=NOW + timedelta(days=9)) == 0
+    assert "Nothing stands out" in capsys.readouterr().out and stored.read_text() == before
 
 
 def test_each_player_and_time_class_has_its_own_focus(root, chesscom, capsys, focuses):

@@ -1,7 +1,8 @@
-"""Choose the one thing to work on this week, and remember it."""
+"""Choose the one thing to work on, and store the week that is built on it."""
 
 import json
 import os
+import tempfile
 from dataclasses import asdict, dataclass
 from datetime import date, timedelta
 from pathlib import Path
@@ -9,32 +10,66 @@ from pathlib import Path
 import chess
 
 from gambit_ai.learning import OpeningMove, Point, WeakSpot, WinsGivenAway
-from gambit_ai.patterns import TITLES, Pattern
+from gambit_ai.lines import Leak
+from gambit_ai.paths import PATHS
+from gambit_ai.patterns import MIN_OCCURRENCES, TITLES, Pattern
 
 DAYS = 7  # long enough to practise one thing, short enough not to get bored
-FORMAT = 1  # of the stored file; raise it when the fields change
+FORMAT = 2  # of the stored file; raise it when the fields change
+
+
+@dataclass(frozen=True)
+class Change:
+    """An opening move to change. Like all that is stored, it holds no numbers, because new games change those."""
+
+    fen: str
+    played: str
+    better: str
+    moves: str  # one way to reach the position; empty for the start of the game
+
+
+@dataclass(frozen=True)
+class Learn:
+    """The variation of an opening to learn."""
+
+    colour: str
+    family: str
+    variation: str
+
+
+@dataclass(frozen=True)
+class Replay:
+    game: str  # its ID, which is also its link
+    lost: bool
+
+
+Task = Change | Learn | Replay
+TASKS = {"change": Change, "learn": Learn, "replay": Replay}  # by their names in the stored file
+Place = tuple[str, int]  # the ID of a game and the half-moves played before the position
 
 
 @dataclass(frozen=True)
 class Focus:
-    """What to work on. It holds no numbers, because those change with every new game."""
-
     kind: str  # "mistake", "wins" (given away) or "opening" (a move to change)
     cause: str | None = None  # the kind of mistake; for wins, the one that gave most away, if any
-    fen: str = ""  # these three are for an opening move
-    played: str = ""
-    better: str = ""
+    change: Change | None = None  # for an opening
 
 
 @dataclass(frozen=True)
 class Week:
-    focus: Focus
+    focus: Focus | None  # None for the general plan, which is never stored
     started: date
-    number: int  # counts the player's weeks, so that each can bring other positions
+    number: int  # counts the player's weeks, so that each can bring another task
+    task: Task | None = None
+    positions: tuple[Place, ...] = ()
+    seen: tuple[Place, ...] = ()  # the positions of this week and of those before
 
     @property
     def last_day(self) -> date:
         return self.started + timedelta(days=DAYS - 1)
+
+    def includes(self, day: date) -> bool:
+        return self.started <= day <= self.last_day
 
 
 def choose_focus(points: list[Point], ranked: list[Pattern]) -> Focus | None:
@@ -44,18 +79,14 @@ def choose_focus(points: list[Point], ranked: list[Pattern]) -> Focus | None:
             return Focus("mistake", point.pattern.key)
         if isinstance(point, WinsGivenAway):
             return Focus("wins", point.cause)
-        if isinstance(point, OpeningMove):
-            return Focus("opening", fen=point.leak.fen, played=point.leak.played, better=point.leak.better)
+        # A move that was costly in two or three games is worth a task, but not a week.
+        if isinstance(point, OpeningMove) and point.leak.costly >= MIN_OCCURRENCES:
+            return Focus("opening", change=change_from(point.leak))
     return Focus("mistake", ranked[0].key) if ranked else None
 
 
-def this_week(stored: Week | None, choice: Focus | None, today: date, new: bool = False) -> Week | None:
-    """Return the stored week until it ends, and then, or if `new`, one that starts today with `choice`."""
-    if stored and not new and 0 <= (today - stored.started).days < DAYS:
-        return stored
-    if choice is None:
-        return None
-    return Week(choice, today, stored.number + 1 if stored else 1)
+def change_from(leak: Leak) -> Change:
+    return Change(leak.fen, leak.played, leak.better, leak.moves)
 
 
 def load_week(path: Path) -> Week | None:
@@ -66,27 +97,63 @@ def load_week(path: Path) -> Week | None:
         return None
 
 
-def save_week(path: Path, week: Week | None) -> None:
-    """Store the week in one step, so that a crash cannot leave half a file. None forgets the stored one."""
-    if week is None:
-        path.unlink(missing_ok=True)
-        return
-    data = {"version": FORMAT, "started": week.started.isoformat(), "number": week.number, "focus": asdict(week.focus)}
+def save_week(path: Path, week: Week) -> None:
+    """Store the week in one step, so that a crash or another run cannot leave half a file."""
+    data = {"version": FORMAT} | asdict(week) | {"started": week.started.isoformat()}
+    if week.task:
+        [kind] = [name for name, task in TASKS.items() if isinstance(week.task, task)]
+        data["task"]["kind"] = kind
     path.parent.mkdir(parents=True, exist_ok=True)
-    unfinished = path.with_name(f"{path.name}.new")
-    unfinished.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-    os.replace(unfinished, path)
+    handle, unfinished = tempfile.mkstemp(dir=path.parent, prefix=f"{path.name}.")
+    try:
+        with open(handle, "w", encoding="utf-8") as file:
+            json.dump(data, file, indent=2)
+        os.replace(unfinished, path)
+    except BaseException:
+        os.unlink(unfinished)
+        raise
 
 
 def _week(data: dict) -> Week:
     """Return the week in this data, or raise an error if anything in it is wrong."""
-    focus, number = Focus(**data["focus"]), data["number"]
-    if focus.kind == "opening":
-        board = chess.Board(focus.fen)
-        board.parse_san(focus.played)
-        board.parse_san(focus.better)
-    elif focus.cause not in {"mistake": [*TITLES], "wins": [None, *TITLES]}[focus.kind]:
-        raise ValueError("unknown kind of mistake")
+    number = data["number"]
     if data["version"] != FORMAT or type(number) is not int or number < 1:
         raise ValueError("unknown format")
-    return Week(focus, date.fromisoformat(data["started"]), number)
+    return Week(
+        _focus(**data["focus"]),
+        date.fromisoformat(data["started"]),
+        number,
+        _task(**data["task"]) if data["task"] else None,
+        _places(data["positions"]),
+        _places(data["seen"]),
+    )
+
+
+def _focus(kind: str, cause: str | None = None, change: dict | None = None) -> Focus:
+    if kind == "opening":
+        return Focus(kind, change=_task("change", **change))
+    if cause not in {"mistake": [*TITLES], "wins": [None, *TITLES]}[kind]:
+        raise ValueError("unknown kind of mistake")
+    return Focus(kind, cause)
+
+
+def _task(kind: str, **fields) -> Task:
+    task = TASKS[kind](**fields)
+    if isinstance(task, Change):
+        board = chess.Board(task.fen)
+        board.parse_san(task.played)
+        board.parse_san(task.better)
+        known = isinstance(task.moves, str)
+    elif isinstance(task, Learn):
+        known = task in [Learn(path.colour, path.family, path.variation) for path in PATHS]
+    else:
+        known = isinstance(task.game, str) and isinstance(task.lost, bool)
+    if not known:
+        raise ValueError("unknown task")
+    return task
+
+
+def _places(data: list) -> tuple[Place, ...]:
+    if not all(isinstance(game, str) and type(ply) is int for game, ply in data):
+        raise ValueError("unknown position")
+    return tuple((game, ply) for game, ply in data)

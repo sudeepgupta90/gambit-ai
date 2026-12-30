@@ -2,7 +2,7 @@
 
 import math
 from collections import Counter, defaultdict
-from collections.abc import Collection
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from itertools import groupby
 from statistics import mean
@@ -176,15 +176,15 @@ def find_chances(games: list[GameFacts]) -> list[Chances]:
 
 def pick_practice(games: list[GameFacts]) -> list[MoveFact]:
     """Return the player's costliest missed wins, one per game."""
-    return worst_per_game(games, MISSED_WINS)[:PRACTICE]
+    return worst_per_game(games, lambda m: m.cause.key in MISSED_WINS)[:PRACTICE]
 
 
-def worst_per_game(games: list[GameFacts], causes: Collection[str]) -> list[MoveFact]:
-    """Return the player's costliest mistake with one of these causes in each game that has one, costliest first."""
+def worst_per_game(games: list[GameFacts], fits: Callable[[MoveFact], bool]) -> list[MoveFact]:
+    """Return the costliest of the player's mistakes that fit, one per game, costliest first."""
     worst = [
         max(moves, key=lambda m: m.loss)
         for game in games
-        if (moves := [m for m in game.moves if m.cause and m.cause.key in causes])
+        if (moves := [m for m in game.moves if m.cause and fits(m)])
     ]
     return sorted(worst, key=lambda m: m.loss, reverse=True)
 

@@ -243,3 +243,16 @@ def test_the_best_move_loses_no_centipawns():
     [fact] = moves_of(game("1. e4"), cps={1: 300}, bests={0: "e2e4"})
 
     assert fact.cp_loss == 0
+
+
+def test_the_lead_of_the_best_move_over_the_second_best():
+    [fact] = moves_of(game("1. e4"), cps={0: 300}, seconds={0: 0})
+    assert fact.lead == pytest.approx(25.11, abs=0.01)
+    [fact] = moves_of(game("1. e4"), seconds={0: None})
+    assert fact.lead is None
+
+
+def test_the_only_legal_move_leads_by_everything():
+    # After 3. Qxf7+ taking the queen is the only legal move.
+    played = game("1. e4 e5 2. Qh5 Nc6 3. Qxf7+ Kxf7", player_is_white=False)
+    assert moves_of(played, lines={5: ("e8f7",)}, seconds={5: None})[-1].lead == 100

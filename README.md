@@ -82,9 +82,10 @@ For your study plan:
 .venv/bin/gambit plan
 ```
 
-It takes the same options as the report. The focus stays the same for seven days, even if you play more games. After that,
-the same command chooses again, and it may choose the same focus. Add `--new` to choose again sooner. Each username and
-time class has its own focus.
+It takes the same options as the report. The focus, the task and the positions stay the same for seven days, even if you
+play more games. After that, the same command makes a new plan. It may choose the same focus again, but it brings positions
+you have not seen yet, until all are used. Add `--new` to choose again sooner. Each username and time class has its own
+plan.
 
 To look at one game, give its Chess.com link, or nothing for your latest game:
 
@@ -117,7 +118,7 @@ A path in the config file comes first, then `engines/stockfish`, then `PATH`.
 ## Your data
 
 Everything stays in the project's `data/` folder, which git ignores: your settings, the downloaded games and their
-analysis (`gambit.db`), the reports (`reports/`), and the plans with your current focus (`plans/`). The only
+analysis (`gambit.db`), the reports (`reports/`), and the plans with your current week (`plans/`). The only
 detail about you that is sent out is your username, to Chess.com, to download your games.
 
 ## Inspiration
