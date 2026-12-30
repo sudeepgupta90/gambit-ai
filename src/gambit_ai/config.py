@@ -24,7 +24,7 @@ class Settings:
 def load_settings(root: Path, overrides: dict) -> Settings:
     """Defaults, then data/config.toml, then the overrides that are not None."""
     path = root / "data" / "config.toml"
-    values = {"username": None, "days": 30, "time_class": "all", "workers": 4, "stockfish": None}
+    values = {"username": None, "days": 180, "time_class": "all", "workers": 4, "stockfish": None}
     values |= _read(path)
     values |= {name: value for name, value in overrides.items() if value is not None}
 

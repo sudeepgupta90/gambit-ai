@@ -12,7 +12,7 @@ def write_config(root, text):
 def test_defaults(tmp_path):
     settings = load_settings(tmp_path, {"username": "alice"})
 
-    assert settings == Settings(username="alice", days=30, time_class="all", workers=4, stockfish=None)
+    assert settings == Settings(username="alice", days=180, time_class="all", workers=4, stockfish=None)
 
 
 def test_file_overrides_defaults(tmp_path):

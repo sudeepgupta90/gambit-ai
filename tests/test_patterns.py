@@ -113,6 +113,14 @@ def test_chances_are_found_missed_or_in_between():
     ) == {"fork": (1, 1, 4)}
 
 
+def test_mates_are_listed_shortest_first_after_the_other_kinds():
+    kinds = ["mate in 3", "mate in 1", "mate in 4 or more", "fork"]
+    moves = [fact(chance=kind, best_uci=f"a1a{n + 2}") for n, kind in enumerate(kinds * 1)]
+    assert [c.kind for c in find_chances([facts(*moves, fact(), *moves[1:3])])] == [
+        "fork", "mate in 1", "mate in 3", "mate in 4 or more",
+    ]
+
+
 def test_the_same_chance_on_consecutive_turns_counts_once():
     late = [fact(chance="fork", loss=12.0), fact(chance="fork", loss=0.0)]
     never = [fact(chance="fork", loss=12.0), fact(chance="fork", loss=2.0, best_uci="a1a2")]

@@ -117,7 +117,7 @@ def find_patterns(games: list[GameFacts]) -> tuple[list[Pattern], list[Pattern]]
 
 
 def find_chances(games: list[GameFacts]) -> list[Chances]:
-    """Count the chances each side had, most common kind first."""
+    """Count the chances each side had: most common kind first, then mates from short to long."""
     mine = Counter(chance for game in games for chance in _chances(game.moves))
     theirs = Counter(chance for game in games for chance in _chances(game.opponent_moves))
     kinds = {kind for kind, _ in mine | theirs}
@@ -136,7 +136,7 @@ def find_chances(games: list[GameFacts]) -> list[Chances]:
         )
         for kind in kinds
     ]
-    return sorted(rows, key=lambda row: (-row.total - row.opponents_total, row.kind))
+    return sorted(rows, key=_chance_order)
 
 
 def pick_practice(games: list[GameFacts]) -> list[MoveFact]:
@@ -201,6 +201,11 @@ def _examples(found: list[MoveFact]) -> list[MoveFact]:
 def _reached_winning(facts: GameFacts) -> bool:
     on_last_turn = facts.players_turn and facts.final_win_chance >= WINNING
     return on_last_turn or any(m.win_before >= WINNING for m in facts.moves)
+
+
+def _chance_order(row: Chances) -> tuple[bool, int, str]:
+    is_mate = row.kind.startswith("mate")
+    return is_mate, 0 if is_mate else -row.total - row.opponents_total, row.kind
 
 
 def _chances(moves: list[MoveFact]) -> list[tuple[str, str]]:

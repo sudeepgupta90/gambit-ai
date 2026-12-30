@@ -110,7 +110,7 @@ def run(root, fetch, engines=None, args=(), now=NOW, install=None):
 
 
 def report_path(root, now=NOW):
-    return root / "data" / "reports" / f"{now.astimezone().date()}-alice-all-30-days.md"
+    return root / "data" / "reports" / f"{now.astimezone().date()}-alice-all-180-days.md"
 
 
 def test_report_is_printed_and_saved(root, chesscom, capsys):
@@ -118,7 +118,7 @@ def test_report_is_printed_and_saved(root, chesscom, capsys):
 
     out = capsys.readouterr().out
     assert out == report_path(root).read_text()
-    assert out.startswith("# Chess report for alice: last 30 days")
+    assert out.startswith("# Chess report for alice: last 180 days")
     assert "1 game," in out
 
 
@@ -194,11 +194,11 @@ def test_a_month_is_final_a_day_after_it_ends_in_utc(root, hour_of_2nd, final):
     east = timezone(timedelta(hours=10))
     now = (datetime(2026, 12, 2, tzinfo=timezone.utc) + timedelta(hours=hour_of_2nd)).astimezone(east)
     fetch = FakeChessCom()
-    run(root, fetch, now=now)
+    run(root, fetch, args=["--days", "30"], now=now)
     assert fetch.asked == [(2026, 11), (2026, 12)]
     fetch.asked.clear()
 
-    run(root, fetch, now=now)
+    run(root, fetch, args=["--days", "30"], now=now)
 
     assert ((2026, 11) not in fetch.asked) == final
 
@@ -282,7 +282,7 @@ def test_variants_and_games_outside_the_window_are_left_out(root, record, capsys
         {(2026, 11): [record(1, NOW - timedelta(days=31))], (2026, 12): [record(2, rules="chess960")]}
     )
 
-    assert run(root, fetch) == 0
+    assert run(root, fetch, args=["--days", "30"]) == 0
 
     assert "No games to report" in capsys.readouterr().out
 
@@ -445,4 +445,4 @@ def test_reports_for_other_players_do_not_replace_yours(root, chesscom):
     for name in ("alice", "Bob"):
         assert main(["report", "--username", name], root, chesscom, FakeEngines(), now=NOW) == 0
     names = {path.name.split("-", 3)[3] for path in (root / "data" / "reports").iterdir()}
-    assert names == {"alice-all-30-days.md", "bob-all-30-days.md"}
+    assert names == {"alice-all-180-days.md", "bob-all-180-days.md"}

@@ -19,11 +19,19 @@ itself.
 
 See [ROADMAP.md](ROADMAP.md) for what comes next.
 
-## What version 0.1 does
+## What it does today
 
 `gambit report` downloads your recent Chess.com games, analyses them with Stockfish on your computer, and tells you
-which mistakes cost you the most: pieces left hanging, material you could have won and missed pawn breaks. It also shows winning positions you did not win, early resignations, mistakes by game phase and time taken,
-and your most played openings.
+what to work on:
+
+- **The three kinds of mistake that cost you most**, each with examples and one thing to do about it. It counts how
+  often your opponents make the same mistakes, so you can see what is really a weakness.
+- **Positions to try**: wins you missed in your own games, with a hint and a link to the board.
+- **Tactics**: how many chances you found, from hanging pieces and forks to forced mates.
+- **Openings**: how each one scores, and whether the trouble starts in the opening or after it.
+- **Your games in numbers**: results by colour, and accuracy in the opening, middlegame and endgame.
+
+It cannot explain every mistake. The report says how many it could not name.
 
 ## Install
 
@@ -42,7 +50,7 @@ Create a `data` folder in the project folder (`mkdir -p data`), and in it the fi
 username = "your-name"   # your Chess.com username
 
 # Optional, shown with their defaults:
-# days = 30
+# days = 180
 # time_class = "all"     # rapid, blitz, bullet, daily or all
 # workers = 4            # games analysed at once
 ```
@@ -58,7 +66,8 @@ Run it from the project folder:
 The options `--days`, `--username`, `--time-class` and `--workers` override the config file, for example
 `.venv/bin/gambit report --days 7 --time-class rapid`.
 
-A first run takes a few minutes, longer if you play a lot. Later runs only analyse new games. You can stop with
+The first run analyses about 15 games a minute on a four-core laptop, so 180 days can take half an hour if you play a
+lot. For a quick first look, use `--days 30`. Later runs only analyse new games. You can stop with
 Ctrl-C and run the command again to carry on.
 
 ## Stockfish
@@ -88,7 +97,10 @@ This project borrows ideas from:
 - [m-allakov/chess-coach](https://github.com/m-allakov/chess-coach): two-pass Stockfish analysis, and separating
   computed facts from the coach's wording
 - [parkseokjune/chess-coach-mcp](https://github.com/parkseokjune/chess-coach-mcp): drills built from your own mistakes
-- [Lichess](https://lichess.org/page/accuracy): grading moves by lost win chance
+- [Lichess](https://lichess.org/page/accuracy): grading moves by lost win chance, and the accuracy formula
+
+Opening names come from [lichess-org/chess-openings](https://github.com/lichess-org/chess-openings), which is in the
+public domain (CC0).
 
 It relies on [Stockfish](https://stockfishchess.org/) and [python-chess](https://github.com/niklasf/python-chess).
 
