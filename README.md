@@ -24,13 +24,15 @@ See [ROADMAP.md](ROADMAP.md) for what comes next.
 `gambit report` downloads your recent Chess.com games, analyses them with Stockfish on your computer, and tells you
 what to work on:
 
+- **What to learn**: up to five points, each with the numbers behind it, an example and one thing to do. A point
+  appears only if enough of your games support it.
 - **The three kinds of mistake that cost you most**, each with examples and one thing to do about it. It counts how
   often your opponents make the same mistakes, so you can see what is really a weakness.
 - **Positions to try**: wins you missed in your own games, with a hint and a link to the board.
 - **Tactics**: how many chances you found, from hanging pieces and forks to forced mates.
-- **Openings**: how each one scores, whether the trouble starts in the opening or after it, the longest line you
-  repeated in five or more games, and opening moves to change: the same move costing you 5 or more points of win chance
-  in at least two games, with the move to play instead.
+- **Openings**: how each one scores, how often you were ahead, level or behind after 10 moves, the kind of
+  mistake that costs you most after that, the longest line you repeated in five or more games, and opening moves to
+  change: the same move costing you 5 or more points of win chance in at least two games, with the move to play instead.
 - **Your games in numbers**: results by colour, and accuracy in the opening, middlegame and endgame.
 
 It cannot explain every mistake. The report says how many it could not name.

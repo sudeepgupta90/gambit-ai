@@ -8,7 +8,7 @@ from statistics import mean
 
 from gambit_ai.facts import GameFacts, MoveFact
 from gambit_ai.lines import common_line
-from gambit_ai.scoring import MISTAKE, accuracy
+from gambit_ai.scoring import LAST_OPENING_MOVE, MISTAKE, accuracy
 from gambit_ai.tactics import Cause
 
 FOUND = 5  # a chance counts as found when the move loses less than this
@@ -17,7 +17,7 @@ EXAMPLES = 3
 WINNING = 80  # about 3.8 pawns ahead
 EARLY_RESIGNATION = 35  # about 1.7 pawns behind, still playable
 OPENING_GAMES = 10  # a compromise: luck alone can move a score over 10 games by about 31 points
-OPENING_MOVES = 12  # moves that show how the opening itself went
+AHEAD = 60  # win chance after the opening, about 1.1 pawns; behind is the same for the opponent
 PRACTICE = 5
 MISSED_WINS = ("missed_mate", "missed_material", "missed_tactic")
 TITLES = {
@@ -82,11 +82,20 @@ class OpeningRow:
     colour: str
     name: str
     score: Score
-    win_chance_move_13: float | None
-    mistakes: int  # up to move 12
-    moves: int
+    ahead: Score  # in the games where the player was ahead after the opening
+    level: int  # games
+    behind: int
+    ended: int  # before the player's first move after the opening
     variations: list["OpeningRow"]
-    line: Score | None  # the longest one repeated, for whole openings only; the label is its moves
+    detail: "OpeningDetail | None"  # for whole openings only
+
+
+@dataclass(frozen=True)
+class OpeningDetail:
+    line: Score | None  # the longest one repeated; the label is its moves
+    others_ahead: Score  # in the player's other games that were ahead after the opening
+    habit: Pattern | None  # the costliest kind of mistake after the opening
+    habit_in_all_games: int  # how often the player made it after the opening, in any game
 
 
 @dataclass(frozen=True)
@@ -154,7 +163,7 @@ def pick_practice(games: list[GameFacts]) -> list[MoveFact]:
 def summarise(games: list[GameFacts]) -> Context:
     """Return the statistics that give the patterns their context."""
     moves = [move for game in games for move in game.moves]
-    winning = [g for g in games if _reached_winning(g)]
+    winning = [g for g in games if reached_winning(g)]
     mistakes = [m for m in moves if m.loss >= MISTAKE]
     resigned = [g for g in games if g.game.player_result == "resigned"]
     return Context(
@@ -200,9 +209,18 @@ def _examples(found: list[MoveFact]) -> list[MoveFact]:
     return sorted(chosen, key=lambda m: m.loss, reverse=True)
 
 
-def _reached_winning(facts: GameFacts) -> bool:
-    on_last_turn = facts.players_turn and facts.final_win_chance >= WINNING
-    return on_last_turn or any(m.win_before >= WINNING for m in facts.moves)
+def reached_winning(facts: GameFacts, opponent: bool = False) -> bool:
+    """Whether the player, or the opponent, had a winning position on their own turn."""
+    moves, final = facts.moves, facts.final_win_chance
+    if opponent:
+        moves, final = facts.opponent_moves, 100 - final
+    on_last_turn = facts.players_turn != opponent and final >= WINNING
+    return on_last_turn or any(m.win_before >= WINNING for m in moves)
+
+
+def after_opening(facts: GameFacts) -> float | None:
+    """Return the win chance at the player's first move after the opening, or None if there was none."""
+    return next((m.win_before for m in facts.moves if m.move_number == LAST_OPENING_MOVE + 1), None)
 
 
 def _same_chance(move: MoveFact) -> tuple | None:
@@ -268,38 +286,56 @@ def _openings(games: list[GameFacts]) -> list[OpeningRow]:
     for facts in games:
         colour = "White" if facts.game.player_is_white else "Black"
         families[colour, facts.opening.family].append(facts)
+    later = _later_mistakes(games)
     rows = []
     for (colour, family), played in families.items():
+        if len(played) < OPENING_GAMES:
+            continue
         variations = defaultdict(list)
         for facts in played:
             if facts.opening.variation:
                 variations[facts.opening.variation].append(facts)
-        family_rows = _opening_rows(colour, {family: played}, _opening_rows(colour, variations, []))
-        repeated = common_line(played) if family_rows else None
-        rows += [replace(row, line=_score(*repeated) if repeated else None) for row in family_rows]
+        shown = [
+            _opening_row(colour, name, chosen) for name, chosen in variations.items() if len(chosen) >= OPENING_GAMES
+        ]
+        shown.sort(key=lambda row: (-row.score.games, row.name))
+        others = [g for key, group in families.items() if key != (colour, family) for g in group]
+        repeated = common_line(played)
+        habit = max(_later_mistakes(played).values(), key=lambda p: p.total_loss)
+        detail = OpeningDetail(
+            _score(*repeated) if repeated else None,
+            _score("ahead", ahead_after_opening(others)),
+            habit if habit.occurrences else None,
+            later[habit.key].occurrences,
+        )
+        rows.append(replace(_opening_row(colour, family, played), variations=shown, detail=detail))
     return sorted(rows, key=lambda row: (-row.score.games, row.colour, row.name))
 
 
-def _opening_rows(
-    colour: str, groups: dict[str, list[GameFacts]], variations: list[OpeningRow]
-) -> list[OpeningRow]:
-    rows = []
-    for name, played in groups.items():
-        if len(played) < OPENING_GAMES:
-            continue
-        moves = [m for g in played for m in g.moves]
-        early = [m for m in moves if m.move_number <= OPENING_MOVES]
-        after = [m.win_before for m in moves if m.move_number == OPENING_MOVES + 1]
-        rows.append(
-            OpeningRow(
-                colour,
-                name,
-                _score(name, played),
-                mean(after) if after else None,
-                sum(m.loss >= MISTAKE for m in early),
-                len(early),
-                variations,
-                None,
-            )
-        )
-    return sorted(rows, key=lambda row: (-row.score.games, row.name))
+def _opening_row(colour: str, name: str, played: list[GameFacts]) -> OpeningRow:
+    after = [win for g in played if (win := after_opening(g)) is not None]
+    ahead = ahead_after_opening(played)
+    behind = sum(win < 100 - AHEAD for win in after)
+    return OpeningRow(
+        colour,
+        name,
+        _score(name, played),
+        _score("ahead", ahead),
+        len(after) - len(ahead) - behind,
+        behind,
+        len(played) - len(after),
+        [],
+        None,
+    )
+
+
+def ahead_after_opening(games: list[GameFacts]) -> list[GameFacts]:
+    """Return the games in which the player was ahead after the opening."""
+    return [g for g in games if (win := after_opening(g)) is not None and win >= AHEAD]
+
+
+def _later_mistakes(games: list[GameFacts]) -> dict[str, Pattern]:
+    """Return the player's patterns after the opening."""
+    later = [replace(g, moves=[m for m in g.moves if m.move_number > LAST_OPENING_MOVE]) for g in games]
+    ranked, rare = find_patterns(later)
+    return {pattern.key: pattern for pattern in ranked + rare}

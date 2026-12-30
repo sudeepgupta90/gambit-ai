@@ -187,7 +187,7 @@ def test_no_games_keeps_notices():
 
 def test_sections_with_nothing_to_say_are_left_out():
     text = report(facts(fact(), player_result="resigned", final_win_chance=10.0))
-    for heading in ("winning position", "resigned early", "Try these", "## Openings", "## Tactics"):
+    for heading in ("a winning position", "resigned early", "Try these", "## Openings", "## Tactics"):
         assert heading not in text
 
 
@@ -232,15 +232,49 @@ def test_early_resignations_show_three():
     text = report(*games)
     assert "You resigned early in 7 of the 7 games you resigned" in text
     assert "[15 Dec 2026](https://www.chess.com/game/live/7) (47%)" in text
-    assert text.count("](https://www.chess.com/game/live/") == 3
+    assert text.split("## Your games")[1].count("](https://www.chess.com/game/live/") == 3
 
 
-def test_openings():
-    games = [facts() for _ in range(10)]
-    assert "| Italian Game (White) | 10 | 100% ±18 | - | - |" in report(*games)
+def at_move_11(win_before, *later, count=1, **overrides):
+    return [facts(fact(move_number=11, win_before=win_before), *later, **overrides) for _ in range(count)]
 
-    games[0] = facts(fact(move_number=11, loss=10.0), fact(move_number=13, win_before=54.4))
-    assert "| Italian Game (White) | 10 | 100% ±18 | 54% | 100% |" in report(*games)
+
+def test_openings_table():
+    games = at_move_11(70.0, count=6) + at_move_11(50.0, count=3) + at_move_11(20.0) + [facts()] * 2
+    section = report(*games).split("## Openings")[1]
+    assert "| Opening | Games | Score | Ahead | Level | Behind | Ended sooner |" in section
+    assert "| Italian Game (White) | 12 | 100% ±16 | 6 | 3 | 1 | 2 |" in section
+    assert "win chance was 60% or more" in section and "below 40%" in section
+
+
+def test_opening_block_scores_the_games_that_were_ahead():
+    games = at_move_11(70.0, count=15) + at_move_11(70.0, count=5, player_result="resigned")
+    text = report(*games)
+    assert "### Italian Game (White)" in text
+    assert "- **When you came out ahead:** you scored 75% in 20 games." in text
+    others = at_move_11(70.0, count=20, player_is_white=False, player_result="agreed")
+    text = report(*games, *others)
+    assert "you scored 75% in 20 games. In your other openings you scored 50% when ahead, in 20 games." in text
+
+
+def test_opening_block_does_not_judge_a_few_games():
+    text = report(*at_move_11(70.0, count=3), *[facts()] * 7)
+    assert "- **When you came out ahead:** you scored 100% in 3 games. That is too few to judge." in text
+    assert "- **When you came out ahead:** this has not happened yet." in report(*[facts()] * 10)
+
+
+def test_opening_block_names_the_costliest_mistake_after_the_opening():
+    slip = fact(loss=40.0, cause=Cause("hanging"))
+    text = report(*at_move_11(50.0, slip, count=10), *[facts(player_is_white=False)] * 10)
+    assert (
+        "- **Costliest kind of mistake after move 10:** leaving something your opponent could take at once. "
+        "You did this 10 times, or 10 times per 10 games. Across all your games it is 5 times per 10 games. "
+        "Example: [move 14](https://www.chess.com/game/live/1), where you played Qd2. "
+        "Better was d5. It cost you 40 points of win chance."
+    ) in text
+    few = report(*at_move_11(50.0, slip, count=2), *[facts()] * 8)
+    assert "You did this 2 times, which is too few to call it a habit. Example:" in few
+    assert "Costliest kind" not in report(*[facts()] * 10)
 
 
 def test_accuracy_is_labelled():
@@ -273,8 +307,7 @@ def test_the_longest_repeated_line_of_each_opening():
     moves = [fact(ply=0, move_number=1, played="e4", phase="opening")]
     replies = [fact(ply=1, move_number=1, played="e5", phase="opening", fen="8/8/8/8/8/8/8/8 b - - 0 1")]
     text = report(*[facts(*moves, opponent=replies)] * 9, facts(*moves, opponent=replies, player_result="resigned"))
-    assert "- Italian Game (White): 1. e4 e5 (10 games, score 90% ±21)" in text
-    assert "The longest line you repeated in each opening, up to move 8" in text
+    assert "- **Line you repeated most:** 1. e4 e5 (10 games, score 90% ±21)" in text
 
 
 def test_opening_moves_to_change():
@@ -291,3 +324,103 @@ def test_opening_moves_to_change():
         "| 3 games | a4 (2 games) | **e4** | 8 |"
     ) in text
     assert "moves to change" not in report(slip(1), slip(2, loss=0.0), slip(3, loss=0.0))
+
+
+def learn(*games):
+    return report(*games).split("## What to learn")[1].split("\n## ")[0]
+
+
+def test_what_to_learn_comes_first_and_explains_its_terms():
+    text = report(facts(*hanging(5)))
+    assert text.index("## What to learn") < text.index("Win chance is") < text.index("## Work on these")
+    assert text.count("Win chance is") == text.count("only from their moves in these same games") == 1
+
+
+def test_nothing_to_learn_is_said_plainly():
+    assert "Nothing stands out clearly enough yet" in learn(facts())
+    assert "Nothing stands out" not in learn(*[facts(player_result="resigned", final_win_chance=60.0)] * 5)
+
+
+def test_learn_a_weak_spot():
+    text = learn(*[facts(fact(loss=40.0, cause=Cause("hanging")))] * 20)
+    assert (
+        "1. **Stop leaving things where they can be taken.** Your mistake: leaving something your opponent could take "
+        "at once. You did this 20 times. Your opponents did it 0 times. "
+        "Example: [move 14](https://www.chess.com/game/live/1), where you played Qd2."
+    ) in text
+    assert "**Do this:** Solve 10 of [these puzzles](https://lichess.org/training/hangingPiece) a day." in text
+
+
+def test_learn_a_weak_spot_that_also_had_more_chances():
+    missed, found = fact(loss=20.0, chance="fork", cause=Cause("missed_tactic", "fork")), fact(chance="fork")
+    games = [facts(missed)] * 25 + [facts(found)] * 25 + [facts(opponent=[found])] * 20
+    assert (
+        "Counting only positions where one move was clearly best, you had 50 such chances and found 50% of them. "
+        "Your opponents had 20 and found 100%. "
+        "So part of the gap is that you had more chances."
+    ) in learn(*games)
+    assert "part of the gap" not in learn(*games, *[facts(opponent=[found])] * 30)
+
+
+def test_every_cause_can_be_worded():
+    for key in TITLES:
+        text = learn(*[facts(fact(loss=40.0, cause=Cause(key), chance=chance), opponent=[fact(chance=chance, played="Qd2#")])
+                       for chance in ("fork", "hanging piece", "mate in 1") for _ in range(20)])
+        assert "Your mistake: " in text and "**Do this:**" in text
+
+
+def test_learn_to_win_won_positions():
+    slip = fact(win_before=90.0, loss=50.0, cause=Cause("hanging"))
+    text = learn(*[facts(slip, player_result="resigned")] * 5, *[facts(fact(win_before=85.0))] * 5)
+    assert (
+        "**Turn winning positions into wins.** You had a winning position (a win chance of 80% or more on your turn) "
+        "in 10 games and did not win 5 of them. The mistake that gave the win away most often: leaving something "
+        "your opponent could take at once, in 5 of the 5. Example: [move 14]"
+    ) in text
+    assert "Your opponents" not in text.split("**Turn")[1]
+    theirs = [facts(opponent=[fact(win_before=85.0)], player_result="resigned")] * 20
+    assert "Your opponents had one in 20 games and did not win 0 of them." in learn(
+        *[facts(slip, player_result="resigned")] * 5, *theirs
+    )
+
+
+def test_learn_not_to_resign_early():
+    text = learn(*[facts(player_result="resigned", final_win_chance=60.0)] * 5)
+    assert (
+        "**Do not resign while you can still play.** You resigned 5 games. In 5 of them your win chance was still 35% "
+        "or more. Example: [this game](https://www.chess.com/game/live/1), where it was 60%."
+    ) in text
+
+
+def test_learn_what_comes_after_an_opening():
+    slip = fact(loss=40.0)
+    black = dict(player_is_white=False)
+    lost = at_move_11(70.0, slip, count=15, player_result="resigned", **black)
+    text = learn(*at_move_11(70.0, count=30), *at_move_11(70.0, count=5, **black), *lost)
+    assert (
+        "**In the Italian Game (Black), work on what comes after the opening.** After 10 moves you were ahead "
+        "(a win chance of 60% or more) in 20 games, but you scored only 25% in them. In your other openings you scored 100% "
+        "when you were ahead. That is only 20 games, so take it as a hint. Example: [move 14]"
+    ) in text
+
+
+def test_learn_that_the_openings_are_fine():
+    lost = at_move_11(70.0, fact(loss=40.0), count=5, player_result="resigned")
+    text = learn(*at_move_11(70.0, count=10), *lost, *at_move_11(50.0, count=2), *at_move_11(30.0))
+    assert (
+        "**Your openings as a whole are fine. Work on what comes after them.** After 10 moves you were ahead (a win "
+        "chance of 60% or more) in 15 games, level in 2 and behind (below 40%) in 1. You did not win 5 of the 15 games "
+        "in which you were ahead. Example: [move 14]"
+    ) in text
+
+
+def test_learn_one_opening_move():
+    slips = [facts(fact(game=game(n), ply=0, move_number=1, played="a4", best="e4", loss=8.0,
+                        fen="rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"), number=n) for n in range(3)]
+    text = learn(*slips)
+    assert (
+        "**Change one opening move: play e4 instead of a4.** This is about [the starting position]"
+        "(https://lichess.org/editor/rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR_w_KQkq_-_0_1?color=white). "
+        "You reached it in 3 games. In 3 of them you played a4 and it cost you 5 points of win chance or more, 8 on "
+        "average. That is only 3 games, so take it as a hint.\n\n   **Do this:** Open"
+    ) in text

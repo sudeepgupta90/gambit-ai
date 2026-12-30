@@ -3,7 +3,7 @@ import pytest
 from gambit_ai.chesscom import Game
 from gambit_ai.facts import GameFacts, MoveFact
 from gambit_ai.openings import Opening
-from gambit_ai.patterns import find_chances, find_patterns, pick_practice, summarise
+from gambit_ai.patterns import after_opening, find_chances, find_patterns, pick_practice, summarise
 from gambit_ai.scoring import accuracy
 from gambit_ai.tactics import Cause
 
@@ -246,7 +246,7 @@ def test_openings_need_ten_games():
     assert summarise(caro(count=9)).openings == []
     [row] = summarise(caro(count=10)).openings
     assert (row.colour, row.name, row.score.games, row.score.score) == ("Black", "Caro-Kann Defense", 10, 1)
-    assert (row.win_chance_move_13, row.mistakes, row.moves, row.variations) == (None, 0, 0, [])
+    assert (row.ahead.games, row.level, row.behind, row.ended, row.variations) == (0, 0, 0, 10, [])
 
 
 def test_variations_need_ten_games_too():
@@ -261,9 +261,9 @@ def test_the_repeated_line_is_worked_out_for_openings_but_not_for_variations():
     opening = Opening("Caro-Kann Defense", "Advance Variation", 5)
     games = [facts(first, opening=opening, player_result="win" if n else "resigned") for n in range(10)]
     [row] = summarise(games).openings
-    assert (row.line.label, row.line.games, row.line.score) == ("1. e4", 10, 0.9)
-    assert row.line.margin == row.score.margin
-    assert row.variations[0].line is None
+    assert (row.detail.line.label, row.detail.line.games, row.detail.line.score) == ("1. e4", 10, 0.9)
+    assert row.detail.line.margin == row.score.margin
+    assert row.variations[0].detail is None
 
 
 def test_openings_are_split_by_colour_and_most_played_first():
@@ -271,15 +271,44 @@ def test_openings_are_split_by_colour_and_most_played_first():
     assert [(r.colour, r.score.games) for r in rows] == [("Black", 11), ("White", 10)]
 
 
+def at_move_11(win_before, *later, count=1, **overrides):
+    return [facts(fact(move_number=11, win_before=win_before), *later, **overrides) for _ in range(count)]
+
+
+def test_the_position_after_the_opening():
+    assert after_opening(facts(fact(move_number=10), fact(move_number=11, win_before=61.0))) == 61.0
+    assert after_opening(facts(fact(move_number=10))) is None
+
+
 def test_how_the_opening_went():
     games = [
-        facts(fact(move_number=12, loss=10.0), fact(move_number=13, win_before=60.0, loss=50.0)),
-        facts(fact(move_number=13, win_before=40.0)),
-        *[facts() for _ in range(8)],
+        *at_move_11(60.0, count=2), *at_move_11(60.0, player_result="resigned"),
+        *at_move_11(59.9), *at_move_11(40.0), *at_move_11(39.9), *[facts() for _ in range(4)],
     ]
     [row] = summarise(games).openings
-    assert row.win_chance_move_13 == 50
-    assert (row.mistakes, row.moves) == (1, 1)  # up to move 12
+    assert (row.ahead.games, row.level, row.behind, row.ended) == (3, 2, 1, 4)
+    assert row.ahead.score == pytest.approx(2 / 3)
+
+
+def test_an_opening_is_compared_with_the_other_games_that_were_ahead():
+    games = at_move_11(70.0, count=10) + at_move_11(70.0, count=4, player_is_white=False, player_result="agreed")
+    [row] = summarise(games + at_move_11(50.0, count=3, player_is_white=False)).openings
+    assert (row.detail.others_ahead.games, row.detail.others_ahead.score) == (4, 0.5)
+
+
+def test_the_costliest_kind_of_mistake_after_the_opening():
+    early = mistake("missed_mate", 90.0, move_number=10)
+    late = [mistake("hanging", 20.0, move_number=11), mistake("missed_tactic", 30.0, move_number=20)]
+    elsewhere = facts(late[0], early, player_is_white=False)
+    [row] = summarise([facts(early, *late) for _ in range(10)] + [elsewhere]).openings
+    habit = row.detail.habit
+    assert (habit.key, habit.occurrences, habit.examples[0]) == ("missed_tactic", 10, late[1])
+    assert row.detail.habit_in_all_games == 10
+
+    [row] = summarise([facts(late[0]) for _ in range(10)] + [elsewhere]).openings
+    assert (row.detail.habit.occurrences, row.detail.habit_in_all_games) == (10, 11)
+    [row] = summarise([facts(early) for _ in range(10)]).openings
+    assert row.detail.habit is None
 
 
 def test_practice_takes_the_costliest_missed_wins_one_per_game():
