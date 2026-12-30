@@ -7,6 +7,7 @@ from itertools import groupby
 from statistics import mean
 
 from gambit_ai.facts import GameFacts, MoveFact
+from gambit_ai.lines import Line, common_line
 from gambit_ai.scoring import MISTAKE, accuracy
 from gambit_ai.tactics import Cause
 
@@ -85,6 +86,7 @@ class OpeningRow:
     mistakes: int  # up to move 12
     moves: int
     variations: list["OpeningRow"]
+    line: Line | None  # the one played most
 
 
 @dataclass(frozen=True)
@@ -297,6 +299,7 @@ def _opening_rows(
                 sum(m.loss >= MISTAKE for m in early),
                 len(early),
                 variations,
+                common_line(played),
             )
         )
     return sorted(rows, key=lambda row: (-row.score.games, row.name))

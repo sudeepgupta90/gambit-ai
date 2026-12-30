@@ -4,6 +4,7 @@ import math
 from datetime import datetime
 
 from gambit_ai.facts import GameFacts, MoveFact
+from gambit_ai.lines import Leak, find_leaks
 from gambit_ai.markdown import table
 from gambit_ai.patterns import MIN_OCCURRENCES, OPENING_GAMES, Chances, Context, OpeningRow, Pattern, Score, find_chances, find_patterns, pick_practice, summarise
 
@@ -85,6 +86,7 @@ def render(games: list[GameFacts], days: int, notices: list[str], username: str,
             *_practice(pick_practice(games)),
             *_chances(find_chances(games)),
             *_openings(context.openings),
+            *_leaks(find_leaks(games)),
             *_numbers(context),
             FOOTNOTE,
         ]
@@ -160,7 +162,7 @@ def _practice(moves: list[MoveFact]) -> list[str]:
     rows = []
     for move in moves:
         colour = "White" if move.game.player_is_white else "Black"
-        board = f"https://lichess.org/editor/{move.fen.replace(' ', '_')}?color={colour.lower()}"
+        board = _board(move.fen, move.game.player_is_white)
         hint = HINTS.get(move.cause.tactic) or CAUSE_HINTS[move.cause.key]
         rows.append(f"| {move.move_number}, {colour} | [Board]({board}) | {hint} | [Game]({move.game.id}) |")
     return [
@@ -214,12 +216,38 @@ def _openings(openings: list[OpeningRow]) -> list[str]:
     for row in openings:
         rows.append(line(row, f"{row.name} ({row.colour})"))
         rows += [line(variation, f"- {variation.name}") for variation in row.variations]
+    lines = [
+        f"- {row.name} ({row.colour}): {row.line.moves} ({_games(row.line.games)}, score {row.line.score:.0%})"
+        for row in openings
+        if row.line
+    ]
     return [
         "## Openings",
         "Openings and variations you reached at least 10 times. If your win chance at move 13 is good but your "
         "score is not, the opening is not the problem.",
         table(["Opening", "Games", "Score", "Win chance at move 13", "Mistakes up to move 12"], rows),
+        *(["The line you play most in each:", "\n".join(lines)] if lines else []),
     ]
+
+
+def _leaks(leaks: list[Leak]) -> list[str]:
+    if not leaks:
+        return []
+    rows = [
+        f"| [{leak.moves or 'Start'}]({_board(leak.fen, leak.white)}) | {_games(leak.reached)} "
+        f"| {leak.played} ({_times(leak.played_count)}) | **{leak.better}** | {leak.average_loss:.0f} |"
+        for leak in leaks
+    ]
+    return [
+        "### Opening mistakes you repeat",
+        "Positions you reached in 3 or more games and got wrong at least twice. Each has one move to remember.",
+        table(["Position after", "Reached in", "You played", "Play instead", "Win-chance points lost"], rows),
+    ]
+
+
+def _board(fen: str, white: bool) -> str:
+    """Link to a board without an engine, seen from the player's side."""
+    return f"https://lichess.org/editor/{fen.replace(' ', '_')}?color={'white' if white else 'black'}"
 
 
 def _numbers(context: Context) -> list[str]:

@@ -28,7 +28,8 @@ what to work on:
   often your opponents make the same mistakes, so you can see what is really a weakness.
 - **Positions to try**: wins you missed in your own games, with a hint and a link to the board.
 - **Tactics**: how many chances you found, from hanging pieces and forks to forced mates.
-- **Openings**: how each one scores, and whether the trouble starts in the opening or after it.
+- **Openings**: how each one scores, whether the trouble starts in the opening or after it, the line you play most, and
+  the opening mistakes you keep repeating, with the move to play instead.
 - **Your games in numbers**: results by colour, and accuracy in the opening, middlegame and endgame.
 
 It cannot explain every mistake. The report says how many it could not name.
