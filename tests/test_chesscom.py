@@ -89,7 +89,14 @@ def test_http_404_raises_unknown_player():
         fetch_month("nobody", 2026, 3, failing(http_error(404)))
 
 
-@pytest.mark.parametrize("error", [http_error(500), URLError("no route"), TimeoutError()])
+def test_failed_response_is_closed():
+    error = http_error(500)
+    with pytest.raises(NetworkError):
+        fetch_month("alice", 2026, 3, failing(error))
+    assert error.fp.closed
+
+
+@pytest.mark.parametrize("error", [URLError("no route"), TimeoutError()])
 def test_other_failures_raise_network_error(error):
     with pytest.raises(NetworkError):
         fetch_month("alice", 2026, 3, failing(error))

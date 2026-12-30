@@ -90,6 +90,7 @@ def fetch_month(username: str, year: int, month: int, opener=urllib.request.urlo
         with opener(request, timeout=TIMEOUT_SECONDS) as response:
             return json.load(response)["games"]
     except HTTPError as error:
+        error.close()
         if error.code == 404:
             raise UnknownPlayer(username) from error
         raise NetworkError(f"Chess.com answered with HTTP {error.code}") from error
