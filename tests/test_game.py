@@ -29,7 +29,7 @@ def text(*mine, theirs=(), all_moves=False, white=True, result="resigned", final
 
 @pytest.mark.parametrize("loss, played, expected", [
     (0.0, "d5", "best"), (0.0, "Qd2", "good"), (4.9, "Qd2", "good"), (5.0, "Qd2", "inaccuracy"),
-    (9.9, "Qd2", "inaccuracy"), (10.0, "Qd2", "mistake"), (19.9, "Qd2", "mistake"), (20.0, "Qd2", "blunder"),
+    (9.9, "Qd2", "inaccuracy"), (10.0, "Qd2", "mistake"), (14.9, "Qd2", "mistake"), (15.0, "Qd2", "blunder"),
 ])
 def test_labels(loss, played, expected):
     assert label(move(loss=loss, played=played)) == expected

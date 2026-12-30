@@ -6,7 +6,7 @@ from gambit_ai.patterns import EARLY_RESIGNATION, TITLES, own_moves, quality
 from gambit_ai.scoring import MISTAKE
 
 INACCURACY = 5
-BLUNDER = 20
+BLUNDER = 15  # as in Lichess
 DECISIVE = 3
 RESULTS = {1: "won", 0.5: "drew", 0: "lost"}
 ENDINGS = {"resigned": "you resigned", "timeout": "you lost on time", "abandoned": "you left the game"}
