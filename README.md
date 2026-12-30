@@ -17,7 +17,7 @@ A personal chess coach that finds the recurring weaknesses in your own games and
 Stockfish and plain code work out the facts. A later version will let Claude explain them, but never judge positions
 itself.
 
-See [ROADMAP.md](ROADMAP.md) for what comes next, and [HANDOFF.md](HANDOFF.md) for the design and test results.
+See [ROADMAP.md](ROADMAP.md) for what comes next.
 
 ## What version 0.1 does
 
