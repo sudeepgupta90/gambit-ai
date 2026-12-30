@@ -25,6 +25,10 @@ def test_player_can_be_black(make_record):
     assert (game.player_rating, game.opponent_rating, game.player_result) == (1010, 1000, "resigned")
 
 
+def test_games_of_other_players_are_skipped(make_record):
+    assert parse_game(make_record(), "carol") is None
+
+
 def test_variants_are_skipped(make_record):
     assert parse_game(make_record(rules="chess960"), "alice") is None
 
@@ -108,6 +112,18 @@ def test_other_failures_raise_network_error(error):
         fetch_month("alice", 2026, 3, failing(error))
 
 
-def test_garbled_response_raises_network_error():
+@pytest.mark.parametrize("body", [b"<html>", b"{}", b"[]"])
+def test_garbled_response_raises_network_error(body):
     with pytest.raises(NetworkError):
-        fetch_month("alice", 2026, 3, lambda request, timeout: io.BytesIO(b"<html>"))
+        fetch_month("alice", 2026, 3, lambda request, timeout: io.BytesIO(body))
+
+
+def test_odd_usernames_stay_inside_the_url():
+    seen = []
+
+    def opener(request, timeout):
+        seen.append(request.full_url)
+        return io.BytesIO(b'{"games": []}')
+
+    fetch_month("a/b?c", 2026, 3, opener)
+    assert seen == ["https://api.chess.com/pub/player/a%2Fb%3Fc/games/2026/03"]

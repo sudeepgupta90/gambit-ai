@@ -22,8 +22,7 @@ See [ROADMAP.md](ROADMAP.md) for what comes next, and [HANDOFF.md](HANDOFF.md) f
 ## What version 0.1 does
 
 `gambit report` downloads your recent Chess.com games, analyses them with Stockfish on your computer, and tells you
-which mistakes cost you the most: pieces left hanging, material you could have won, missed pawn breaks and rushed
-moves. It also shows winning positions you did not win, early resignations, mistakes by game phase and time taken,
+which mistakes cost you the most: pieces left hanging, material you could have won and missed pawn breaks. It also shows winning positions you did not win, early resignations, mistakes by game phase and time taken,
 and your most played openings.
 
 ## Install
@@ -37,7 +36,7 @@ python3 -m venv .venv
 
 ## Set up
 
-Create the file `data/config.toml` in the project folder:
+Create a `data` folder in the project folder (`mkdir -p data`), and in it the file `config.toml`:
 
 ```toml
 username = "your-name"   # your Chess.com username
@@ -79,7 +78,7 @@ A path in the config file comes first, then `engines/stockfish`, then `PATH`.
 ## Your data
 
 Everything stays in the project's `data/` folder, which git ignores: your settings, the downloaded games and their
-analysis (`gambit.db`), and the reports (`reports/YYYY-MM-DD.md`). The only detail about you that is sent out is your username, to
+analysis (`gambit.db`), and the reports (`reports/`). The only detail about you that is sent out is your username, to
 Chess.com, to download your games.
 
 ## Inspiration

@@ -110,7 +110,7 @@ def run(root, fetch, engines=None, args=(), now=NOW, install=None):
 
 
 def report_path(root, now=NOW):
-    return root / "data" / "reports" / f"{now.astimezone().date()}.md"
+    return root / "data" / "reports" / f"{now.astimezone().date()}-alice-all.md"
 
 
 def test_report_is_printed_and_saved(root, chesscom, capsys):
@@ -118,14 +118,14 @@ def test_report_is_printed_and_saved(root, chesscom, capsys):
 
     out = capsys.readouterr().out
     assert out == report_path(root).read_text()
-    assert out.startswith("# Your chess report: last 30 days")
+    assert out.startswith("# Chess report for alice: last 30 days")
     assert "1 game," in out
 
 
 def test_options_reach_the_report(root, chesscom, capsys):
     assert run(root, chesscom, args=["--days", "7", "--time-class", "blitz"]) == 0
 
-    assert "No games to report from the last 7 days." in capsys.readouterr().out
+    assert "No blitz games to report from the last 7 days." in capsys.readouterr().out
 
 
 def test_second_run_uses_stored_results(root, chesscom, capsys):
@@ -219,7 +219,7 @@ def test_network_down_uses_stored_games(root, chesscom, capsys):
     assert run(root, chesscom) == 0
 
     out = capsys.readouterr().out
-    assert "newest games may be missing" in out
+    assert "Some games may be missing" in out
     assert "1 game," in out
 
 
@@ -232,7 +232,7 @@ def test_months_downloaded_before_a_failure_are_kept(root, record, capsys):
     assert run(root, fetch, args=["--days", "40"]) == 0
 
     out = capsys.readouterr().out
-    assert "newest games may be missing" in out
+    assert "Some games may be missing" in out
     assert "1 game," in out
 
 
@@ -438,3 +438,10 @@ def test_report_help_lists_the_options(capsys):
 def test_wrong_option_is_a_usage_error(root, capsys):
     assert main(["report", "--days", "soon"], root=root) == 2
     assert "Traceback" not in capsys.readouterr().err
+
+
+def test_reports_for_other_players_do_not_replace_yours(root, chesscom):
+    for name in ("alice", "Bob"):
+        assert main(["report", "--username", name], root, chesscom, FakeEngines(), now=NOW) == 0
+    names = {path.name.split("-", 3)[3] for path in (root / "data" / "reports").iterdir()}
+    assert names == {"alice-all.md", "bob-all.md"}

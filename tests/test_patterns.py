@@ -33,7 +33,6 @@ def fact(**overrides):
         loss=0.0,
         phase="opening",
         seconds_spent=20.0,
-        clock_left=600.0,
         best_gain=0,
         reply_gain=0,
         best_is_break=False,
@@ -41,8 +40,8 @@ def fact(**overrides):
     return MoveFact(**fields | overrides)
 
 
-def facts(*moves, final_win_chance=50.0, **game_overrides):
-    return GameFacts(game(**game_overrides), list(moves), final_win_chance)
+def facts(*moves, final_win_chance=50.0, players_turn=False, **game_overrides):
+    return GameFacts(game(**game_overrides), list(moves), final_win_chance, players_turn)
 
 
 def patterns(*moves):
@@ -55,7 +54,6 @@ def test_titles():
         "hanging": "Left material hanging",
         "missed_material": "Missed winning material",
         "missed_break": "Missed pawn break",
-        "rushed": "Rushed mistake",
     }
 
 
@@ -75,15 +73,6 @@ def test_opportunities():
     found = patterns(fact(), fact(best_gain=2), fact(best_gain=1))
     assert found["hanging"].opportunities == 3
     assert found["missed_material"].opportunities == 1
-
-
-@pytest.mark.parametrize(
-    "seconds, clock, occurrences, opportunities",
-    [(9.9, 300.0, 1, 1), (10.0, 300.0, 0, 0), (9.9, 299.0, 0, 0), (None, 300.0, 0, 0), (9.9, None, 0, 0)],
-)
-def test_rushed_boundaries(seconds, clock, occurrences, opportunities):
-    rushed = patterns(fact(loss=10.0, seconds_spent=seconds, clock_left=clock))["rushed"]
-    assert (rushed.occurrences, rushed.opportunities) == (occurrences, opportunities)
 
 
 def test_same_break_missed_in_a_row_counts_once():
@@ -129,12 +118,12 @@ def test_rare_patterns_are_separate():
     moves = [fact(loss=10.0, reply_gain=2) for _ in range(4)] + [fact(loss=10.0, best_gain=2)] * 5
     ranked, rare = find_patterns([facts(*moves)])
     assert [p.key for p in ranked] == ["missed_material"]
-    assert {p.key for p in rare} == {"hanging", "missed_break", "rushed"}
+    assert {p.key for p in rare} == {"hanging", "missed_break"}
 
 
 def test_overlap_is_allowed():
-    found = patterns(fact(loss=10.0, reply_gain=2, seconds_spent=3.0))
-    assert found["hanging"].occurrences == found["rushed"].occurrences == 1
+    found = patterns(fact(loss=10.0, reply_gain=2, best_gain=2))
+    assert found["hanging"].occurrences == found["missed_material"].occurrences == 1
 
 
 def test_examples_are_the_three_largest_losses():
@@ -144,7 +133,7 @@ def test_examples_are_the_three_largest_losses():
 
 def test_examples_prefer_different_games():
     def blunders(number, *losses):
-        return GameFacts(game(number), [fact(game=game(number), loss=x, reply_gain=2) for x in losses], 50.0)
+        return GameFacts(game(number), [fact(game=game(number), loss=x, reply_gain=2) for x in losses], 50.0, players_turn=False)
 
     def examples(*games):
         ranked, rare = find_patterns(list(games))
@@ -215,7 +204,24 @@ def test_openings_split_by_colour_and_average_move_11():
 
 def test_no_games():
     ranked, rare = find_patterns([])
-    assert ranked == [] and len(rare) == 4
+    assert ranked == [] and len(rare) == 3
     context = summarise([])
     assert (context.reached_winning, context.resignations, context.openings) == (0, 0, [])
     assert [r.moves for r in context.phases + context.time_spent] == [0] * 7
+
+
+@pytest.mark.parametrize("players_turn, reached", [(True, 1), (False, 0)])
+def test_a_winning_position_on_the_last_turn_counts(players_turn, reached):
+    lost_on_time = facts(fact(), player_result="timeout", final_win_chance=95.0, players_turn=players_turn)
+    context = summarise([lost_on_time])
+    assert (context.reached_winning, context.winning_not_won) == (reached, reached)
+
+
+def test_how_many_mistakes_the_patterns_cover():
+    context = summarise([facts(
+        fact(loss=10.0, reply_gain=2, best_gain=2),
+        fact(loss=10.0, best_is_break=True),
+        fact(loss=10.0),
+        fact(loss=9.9, reply_gain=2),
+    )])
+    assert (context.mistakes, context.covered_mistakes) == (3, 2)

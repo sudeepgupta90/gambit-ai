@@ -20,16 +20,12 @@ PATTERNS = {
         "moves you played",
     ),
     "missed_material": (
-        "A mistake where the best move would have won material (2 pawns' worth or more).",
+        "A mistake where the best move would have won material (2 pawns' worth or more, beyond an even trade).",
         "chances to win material",
     ),
     "missed_break": (
         "The best move was a pawn move attacking an enemy pawn. Missing it cost 5 points or more.",
         "chances to play such a move",
-    ),
-    "rushed": (
-        "You made a mistake after under 10 seconds, with 5 minutes or more on your clock.",
-        "fast moves made with that much time",
     ),
 }
 PHASES = {
@@ -39,18 +35,19 @@ PHASES = {
 }
 
 
-def render(games: list[GameFacts], days: int, notices: list[str]) -> str:
-    """Return the report on the games of the last `days` days."""
-    blocks = [f"# Your chess report: last {days} days"]
+def render(games: list[GameFacts], days: int, notices: list[str], username: str, time_class: str) -> str:
+    """Return the report on the player's games of the last `days` days."""
+    kind = "" if time_class == "all" else f"{time_class} "
+    blocks = [f"# Chess report for {username}: last {days} days"]
     notes = [f"**Note:** {notice}" for notice in notices]
     if not games:
-        blocks += [*notes, f"No games to report from the last {days} days."]
+        blocks += [*notes, f"No {kind}games to report from the last {days} days."]
     else:
         context = summarise(games)
         blocks += [
-            _header(games),
+            _header(games, kind),
             *notes,
-            *_patterns(games),
+            *_patterns(games, context),
             *_winning(context),
             *_resignations(context),
             *_rates("Mistakes by game phase", context.phases, PHASES),
@@ -60,12 +57,12 @@ def render(games: list[GameFacts], days: int, notices: list[str]) -> str:
     return "\n\n".join(blocks) + "\n"
 
 
-def _header(games: list[GameFacts]) -> str:
+def _header(games: list[GameFacts], kind: str) -> str:
     times = [g.game.end_time for g in games]
     first, last = _date(min(times)), _date(max(times))
     dates = first if first == last else f"{first} to {last}"
     scores = [g.game.score for g in games]
-    count = f"{len(games)} game" + ("" if len(games) == 1 else "s")
+    count = f"{len(games)} {kind}game" + ("" if len(games) == 1 else "s")
     return (
         f"{count}, {dates}: {scores.count(1)} won, "
         f"{scores.count(0.5)} drawn, {scores.count(0)} lost."
@@ -77,7 +74,7 @@ def _date(timestamp: int) -> str:
     return f"{date.day} {date:%b %Y}"
 
 
-def _patterns(games: list[GameFacts]) -> list[str]:
+def _patterns(games: list[GameFacts], context: Context) -> list[str]:
     ranked, rare = find_patterns(games)
     blocks = ["## What costs you most", INTRO]
     for rank, pattern in enumerate(ranked, start=1):
@@ -92,6 +89,12 @@ def _patterns(games: list[GameFacts]) -> list[str]:
     if rare:
         blocks.append(f"Too few to rank: {', '.join(p.title for p in rare)} "
             f"(fewer than {MIN_OCCURRENCES} cases each).")
+    uncovered = context.mistakes - context.covered_mistakes
+    if uncovered:
+        blocks.append(
+            f"These patterns cover {context.covered_mistakes} of your {context.mistakes} mistakes. "
+            f"The other {uncovered} fit none of them yet."
+        )
     return blocks
 
 

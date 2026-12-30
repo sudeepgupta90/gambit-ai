@@ -10,8 +10,6 @@ from gambit_ai.facts import GameFacts, MoveFact
 MISTAKE = 10
 BREAK_LOSS = 5
 MATERIAL = 2
-RUSHED_SECONDS = 10
-RUSHED_CLOCK_LEFT = 300
 MIN_OCCURRENCES = 5
 EXAMPLES = 3
 WINNING = 80
@@ -53,6 +51,8 @@ class OpeningRow:
 
 @dataclass(frozen=True)
 class Context:
+    mistakes: int
+    covered_mistakes: int  # those that fit a pattern
     reached_winning: int
     winning_not_won: int
     resignations: int
@@ -66,7 +66,6 @@ def find_patterns(games: list[GameFacts]) -> tuple[list[Pattern], list[Pattern]]
     """Return the patterns worth ranking, costliest first, and the rare ones."""
     moves = [move for game in games for move in game.moves]
     best_wins_material = [m for m in moves if m.best_gain >= MATERIAL]
-    fast = [m for m in moves if _is_rushed(m)]
     breaks = [run for game in games for run in _break_runs(game.moves)]
     patterns = [
         _pattern(
@@ -87,7 +86,6 @@ def find_patterns(games: list[GameFacts]) -> tuple[list[Pattern], list[Pattern]]
             [worst for worst in breaks if worst.loss >= BREAK_LOSS],
             len(breaks),
         ),
-        _pattern("rushed", "Rushed mistake", [m for m in fast if m.loss >= MISTAKE], len(fast)),
     ]
     patterns.sort(key=lambda p: p.total_loss, reverse=True)
     ranked = [p for p in patterns if p.occurrences >= MIN_OCCURRENCES]
@@ -98,9 +96,14 @@ def find_patterns(games: list[GameFacts]) -> tuple[list[Pattern], list[Pattern]]
 def summarise(games: list[GameFacts]) -> Context:
     """Return the statistics that give the patterns their context."""
     moves = [move for game in games for move in game.moves]
-    winning = [g for g in games if any(m.win_before >= WINNING for m in g.moves)]
+    winning = [g for g in games if _reached_winning(g)]
+    mistakes = [m for m in moves if m.loss >= MISTAKE]
     resigned = [g for g in games if g.game.player_result == "resigned"]
     return Context(
+        mistakes=len(mistakes),
+        covered_mistakes=sum(
+            m.reply_gain >= MATERIAL or m.best_gain >= MATERIAL or m.best_is_break for m in mistakes
+        ),
         reached_winning=len(winning),
         winning_not_won=sum(g.game.score < 1 for g in winning),
         resignations=len(resigned),
@@ -134,10 +137,9 @@ def _examples(found: list[MoveFact]) -> list[MoveFact]:
     return sorted(chosen, key=lambda m: m.loss, reverse=True)
 
 
-def _is_rushed(move: MoveFact) -> bool:
-    if move.seconds_spent is None or move.clock_left is None:
-        return False
-    return move.seconds_spent < RUSHED_SECONDS and move.clock_left >= RUSHED_CLOCK_LEFT
+def _reached_winning(facts: GameFacts) -> bool:
+    on_last_turn = facts.players_turn and facts.final_win_chance >= WINNING
+    return on_last_turn or any(m.win_before >= WINNING for m in facts.moves)
 
 
 def _break_runs(moves: list[MoveFact]) -> list[MoveFact]:

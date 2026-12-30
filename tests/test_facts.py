@@ -70,35 +70,34 @@ def test_time_spent_includes_the_increment():
 
     first, second = moves_of(played)
 
-    assert (first.seconds_spent, first.clock_left) == (5, 900)
-    assert (second.seconds_spent, second.clock_left) == (15, 905)
+    assert (first.seconds_spent, second.seconds_spent) == (5, 15)
 
 
 def test_time_control_without_increment():
     [fact] = moves_of(game("1. e4 {[%clk 0:09:53.5]}", time_control="600"))
 
-    assert (fact.seconds_spent, fact.clock_left) == (6.5, 600)
+    assert fact.seconds_spent == 6.5
 
 
 def test_missing_clock_blanks_only_the_moves_that_depend_on_it():
     played = game("1. e4 e5 2. Nf3 {[%clk 0:15:00]} Nc6 3. Bc4 {[%clk 0:14:50]}")
 
-    times = [(fact.seconds_spent, fact.clock_left) for fact in moves_of(played)]
+    times = [fact.seconds_spent for fact in moves_of(played)]
 
-    assert times == [(None, None), (None, None), (20, 900)]
+    assert times == [None, None, 20]
 
 
 def test_games_without_clocks():
     facts = moves_of(game("1. e4 e5 2. Nf3"))
 
-    assert [(f.seconds_spent, f.clock_left) for f in facts] == [(None, None)] * 2
+    assert [f.seconds_spent for f in facts] == [None, None]
     assert [(f.played, f.move_number, f.phase) for f in facts] == [("e4", 1, "opening"), ("Nf3", 2, "opening")]
 
 
 def test_daily_time_control():
     [fact] = moves_of(game("1. e4 {[%clk 23:00:00]}", time_control="1/86400"))
 
-    assert (fact.seconds_spent, fact.clock_left) == (None, None)
+    assert fact.seconds_spent is None
 
 
 def test_hanging_queen():
@@ -144,3 +143,43 @@ def test_final_win_chance_is_from_the_players_view(player_is_white, expected):
 
     assert facts.game == played
     assert facts.final_win_chance == pytest.approx(expected, abs=0.01)
+
+
+def test_time_added_by_the_opponent_is_unknown_not_negative():
+    played = game("1. e4 {[%clk 0:15:05]} e5 2. Nf3 {[%clk 0:15:30]}")
+
+    assert [fact.seconds_spent for fact in moves_of(played)] == [5, None]
+
+
+def test_recapturing_in_an_even_trade_wins_nothing():
+    trade = game("1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Bxc6 Nf6", player_is_white=False)
+
+    assert moves_of(trade, bests={7: "d7c6"})[-1].best_gain == 0
+
+
+def test_recapturing_after_a_bad_capture_wins_the_difference():
+    grab = game("1. e4 e5 2. Qh5 Nc6 3. Qxe5+ Be7", player_is_white=False)
+
+    assert moves_of(grab, bests={5: "c6e5"})[-1].best_gain == 8
+
+
+def test_capturing_elsewhere_after_a_capture_counts_in_full():
+    fact = moves_of(game("1. e4 d5 2. Qh5 dxe4 3. a3"), bests={4: "h5h7"})[-1]
+
+    assert fact.best_gain == 1 - 9  # Qxh7 takes a pawn and Rxh7 takes the queen
+
+
+def test_losing_a_new_queen_costs_only_the_pawn():
+    pgn = '[SetUp "1"]\n[FEN "7r/P7/1K6/8/8/8/8/6k1 w - - 0 1"]\n\n1. a8=Q *'
+    promotion = game("", pgn=pgn)
+
+    [fact] = moves_of(promotion, bests={1: "h8a8"})
+
+    assert fact.reply_gain == 1
+
+
+@pytest.mark.parametrize("player_is_white, players_turn", [(True, False), (False, True)])
+def test_whose_turn_it_is_at_the_end(player_is_white, players_turn):
+    played = game("1. e4", player_is_white=player_is_white)
+
+    assert derive(played, evals(played)).players_turn == players_turn

@@ -100,7 +100,7 @@ def _report(settings: Settings, root: Path, now: datetime, fetch, engine_factory
         if network_error:
             if not store.games(settings.username, since=0):
                 raise CommandError(str(network_error))
-            notices.append(f"{network_error}. The newest games may be missing.")
+            notices.append(f"{network_error}. Some games may be missing.")
         games = store.games(settings.username, int(since.timestamp()), settings.time_class)
         facts = []
         if games:
@@ -118,8 +118,8 @@ def _report(settings: Settings, root: Path, now: datetime, fetch, engine_factory
                 if evals:
                     facts.append(derive(game, evals))
 
-    text = render(facts, settings.days, notices)
-    saved = root / "data" / "reports" / f"{now.astimezone().date()}.md"
+    text = render(facts, settings.days, notices, settings.username, settings.time_class)
+    saved = root / "data" / "reports" / f"{now.astimezone().date()}-{settings.username.lower()}-{settings.time_class}.md"
     saved.parent.mkdir(parents=True, exist_ok=True)
     saved.write_text(text, encoding="utf-8")
     sys.stdout.write(text)

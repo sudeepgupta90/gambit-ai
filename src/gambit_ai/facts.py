@@ -23,8 +23,7 @@ class MoveFact:
     loss: float
     phase: str
     seconds_spent: float | None
-    clock_left: float | None  # before the move
-    best_gain: int
+    best_gain: int  # less what the opponent just took, if the best move recaptures
     reply_gain: int  # the best reply's gain minus what the move captured
     best_is_break: bool
 
@@ -34,6 +33,7 @@ class GameFacts:
     game: Game
     moves: list[MoveFact]  # player moves only
     final_win_chance: float  # player's view
+    players_turn: bool  # in the final position
 
 
 def derive(game: Game, evals: list[PositionEval]) -> GameFacts:
@@ -43,6 +43,7 @@ def derive(game: Game, evals: list[PositionEval]) -> GameFacts:
     player = chess.WHITE if game.player_is_white else chess.BLACK
     previous_clock, increment = _time_control(game.time_control)
     moves = []
+    last_square, last_captured = None, 0
 
     for ply, node in enumerate(parsed.mainline()):
         move = node.move
@@ -54,17 +55,26 @@ def derive(game: Game, evals: list[PositionEval]) -> GameFacts:
             loss = 0.0 if move == best else max(0.0, win_before - win_chance(-after.cp))
 
             clock = node.clock()
-            seconds_spent = clock_left = None
+            seconds_spent = None
             if clock is not None and previous_clock is not None:
-                seconds_spent = previous_clock + increment - clock
-                clock_left = previous_clock
+                seconds_spent = round(previous_clock + increment - clock, 1)
+                if seconds_spent < 0:  # the opponent added time
+                    seconds_spent = None
             previous_clock = None if increment is None else clock
+
+            best_gain = material_gain(board, best)
+            if best.to_square == last_square:
+                best_gain -= last_captured
 
             reply_gain = 0
             if after.best is not None:
                 replied = board.copy(stack=False)
                 replied.push(move)
-                reply_gain = material_gain(replied, chess.Move.from_uci(after.best)) - _captured_value(board, move)
+                reply = chess.Move.from_uci(after.best)
+                reply_gain = material_gain(replied, reply) - _captured_value(board, move)
+                if move.promotion and reply.to_square == move.to_square:
+                    # Only the pawn was lost, not the piece it had just become.
+                    reply_gain -= PIECE_VALUES[move.promotion] - PIECE_VALUES[chess.PAWN]
 
             moves.append(
                 MoveFact(
@@ -78,16 +88,17 @@ def derive(game: Game, evals: list[PositionEval]) -> GameFacts:
                     loss=loss,
                     phase=phase(board),
                     seconds_spent=seconds_spent,
-                    clock_left=clock_left,
-                    best_gain=material_gain(board, best),
+                    best_gain=best_gain,
                     reply_gain=reply_gain,
                     best_is_break=is_pawn_break(board, best),
                 )
             )
+        last_square, last_captured = move.to_square, _captured_value(board, move)
         board.push(move)
 
-    final_cp = evals[-1].cp if board.turn == player else -evals[-1].cp
-    return GameFacts(game, moves, win_chance(final_cp))
+    players_turn = board.turn == player
+    final_cp = evals[-1].cp if players_turn else -evals[-1].cp
+    return GameFacts(game, moves, win_chance(final_cp), players_turn)
 
 
 def _time_control(time_control: str) -> tuple[float | None, float | None]:

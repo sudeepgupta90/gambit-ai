@@ -38,7 +38,6 @@ def fact(**overrides):
         loss=0.0,
         phase="middlegame",
         seconds_spent=20.0,
-        clock_left=600.0,
         best_gain=0,
         reply_gain=0,
         best_is_break=False,
@@ -47,7 +46,7 @@ def fact(**overrides):
 
 
 def facts(*moves, number=1, final_win_chance=50.0, **game_overrides):
-    return GameFacts(game(number, **game_overrides), list(moves), final_win_chance)
+    return GameFacts(game(number, **game_overrides), list(moves), final_win_chance, players_turn=False)
 
 
 def hanging(count, loss=12.4):
@@ -55,7 +54,7 @@ def hanging(count, loss=12.4):
 
 
 def report(*games, notices=()):
-    return render(list(games), 30, list(notices))
+    return render(list(games), 30, list(notices), "Alice", "all")
 
 
 def test_header_has_games_dates_and_score():
@@ -110,17 +109,17 @@ def test_notices_come_first():
 
 
 def test_no_games():
-    text = render([], 30, [])
+    text = render([], 30, [], "Alice", "all")
     assert "No games to report from the last 30 days." in text
     assert "##" not in text
 
 
 def test_no_games_keeps_notices():
-    assert "Network down" in render([], 30, ["Network down."])
+    assert "Network down" in render([], 30, ["Network down."], "Alice", "all")
 
 
 def test_no_clock_data():
-    text = report(facts(fact(seconds_spent=None, clock_left=None)))
+    text = report(facts(fact(seconds_spent=None)))
     assert "## Mistakes by time" not in text
     assert "Fast moves" not in text
 
@@ -167,3 +166,17 @@ def test_openings():
 def test_hanging_is_about_material_won_not_who_is_ahead():
     text = report(facts(*hanging(5)))
     assert "let your opponent win material worth at least 2 pawns more than you had just taken" in text
+
+
+def test_heading_names_the_player():
+    assert report(facts()).startswith("# Chess report for Alice: last 30 days\n")
+
+
+def test_time_class_is_named_when_chosen():
+    assert "\n1 rapid game, 15 Dec 2026" in render([facts()], 30, [], "Alice", "rapid")
+    assert "No blitz games to report from the last 30 days." in render([], 30, [], "Alice", "blitz")
+
+
+def test_report_says_how_much_the_patterns_cover():
+    text = report(facts(*hanging(5), *[fact(loss=20.0) for _ in range(15)]))
+    assert "These patterns cover 5 of your 20 mistakes. The other 15 fit none of them yet." in text

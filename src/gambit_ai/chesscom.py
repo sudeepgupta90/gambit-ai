@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from http.client import HTTPException
 from urllib.error import HTTPError
+from urllib.parse import quote
 
 API = "https://api.chess.com/pub/player"
 USER_AGENT = "gambit-ai/0.1"
@@ -46,10 +47,13 @@ class Game:
 
 
 def parse_game(record: dict, username: str) -> Game | None:
-    """Turn an API record into a Game, or None if it is a chess variant or has no moves."""
+    """Turn an API record into a Game, or None if it is a chess variant, has no moves, or is not theirs."""
     if record["rules"] != "chess" or "pgn" not in record:
         return None
-    is_white = record["white"]["username"].lower() == username.lower()
+    names = [record[colour]["username"].lower() for colour in ("white", "black")]
+    if username.lower() not in names:
+        return None
+    is_white = names[0] == username.lower()
     player, opponent = record["white"], record["black"]
     if not is_white:
         player, opponent = opponent, player
@@ -84,7 +88,7 @@ def months_between(start: datetime, end: datetime) -> list[tuple[int, int]]:
 
 def fetch_month(username: str, year: int, month: int, opener=urllib.request.urlopen) -> list[dict]:
     """Return the API's records of every game the player finished in a month."""
-    url = f"{API}/{username.lower()}/games/{year}/{month:02}"
+    url = f"{API}/{quote(username.lower(), safe="")}/games/{year}/{month:02}"
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
         with opener(request, timeout=TIMEOUT_SECONDS) as response:
@@ -94,5 +98,5 @@ def fetch_month(username: str, year: int, month: int, opener=urllib.request.urlo
         if error.code == 404:
             raise UnknownPlayer(username) from error
         raise NetworkError(f"Chess.com answered with HTTP {error.code}") from error
-    except (OSError, HTTPException, ValueError) as error:
+    except (OSError, HTTPException, ValueError, KeyError, TypeError) as error:
         raise NetworkError(f"Could not read games from Chess.com: {error}") from error
