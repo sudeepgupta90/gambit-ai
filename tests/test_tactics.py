@@ -14,7 +14,7 @@ def evaluation(line="", cp=0, mate=None, second=None):
     return PositionEval(0, 16, cp, moves[0] if moves else None, moves, mate, second)
 
 
-def cause(fen, move, best_line, reply_line, mate=None, reply_mate=None, taken=None):
+def cause(fen, move, best_line, reply_line, mate=None, reply_mate=None, taken=None, cp=0, reply_cp=0, second=None):
     """Diagnose `move`. The lines must be legal, so a typo cannot pass for a result."""
     board = chess.Board(fen)
     after = board.copy()
@@ -23,9 +23,8 @@ def cause(fen, move, best_line, reply_line, mate=None, reply_mate=None, taken=No
         replay = start.copy()
         for uci in line.split():
             replay.push_uci(uci)
-    return diagnose(
-        board, chess.Move.from_uci(move), evaluation(best_line, mate=mate), evaluation(reply_line, mate=reply_mate), taken
-    )
+    before, after = evaluation(best_line, cp, mate, second), evaluation(reply_line, reply_cp, reply_mate)
+    return diagnose(board, chess.Move.from_uci(move), before, after, taken)
 
 
 @pytest.mark.parametrize("name, fen, line", [
@@ -112,7 +111,7 @@ def test_a_quiet_move_elsewhere_is_not_a_discovered_attack():
 def test_a_pawn_on_each_side_of_the_choice_is_not_a_tactic():
     # The best move wins a pawn and the move played loses one.
     fen = "6k1/8/8/3p4/7r/7P/8/3R2K1 w - - 0 1"
-    assert cause(fen, "g1f1", "d1d5 h4h8 g1g2", "h4h3 f1g2 h3h8") == Cause("pawn")
+    assert cause(fen, "g1f1", "d1d5 h4h8 g1g2", "h4h3 f1g2 h3h8") == Cause("lost_pawn")
 
 
 def test_a_capture_on_another_square_is_not_taking_back():
@@ -157,9 +156,77 @@ def test_missed_pawn_break():
     assert cause(fen, "g1f1", "d4d5 g8f7", "g8f7 f1e2") == Cause("missed_break")
 
 
-def test_about_a_pawn():
-    fen = "6k1/8/8/3p4/8/8/8/3R2K1 w - - 0 1"
-    assert cause(fen, "g1f1", "d1d5 g8f7", "d5d4 f1e2") == Cause("pawn")
+ROOK_HITS_A2 = "6k1/8/8/8/r7/8/P4PPP/1R4K1 w - - 0 1"
+ROOK_HITS_A7 = "6k1/p4ppp/8/8/R7/8/5PPP/6K1 w - - 0 1"
+
+
+def test_losing_a_pawn():
+    assert cause(ROOK_HITS_A2, "h2h3", "b1a1 g8g7", "a4a2 g1h2", reply_cp=150) == Cause("lost_pawn")
+
+
+def test_missing_a_free_pawn():
+    assert cause(ROOK_HITS_A7, "h2h3", "a4a7 g7g6", "a7a5 g1h2", cp=150) == Cause("missed_pawn")
+
+
+def test_a_pawn_is_not_the_reason_when_far_more_was_lost():
+    lost = ROOK_HITS_A2, "h2h3", "b1a1 g8g7", "a4a2 g1h2"
+    assert cause(*lost, reply_cp=250) == Cause("lost_pawn")
+    assert cause(*lost, reply_cp=251) == Cause("pawn")
+    missed = ROOK_HITS_A7, "h2h3", "a4a7 g7g6", "a7a5 g1h2"
+    assert cause(*missed, cp=450) == Cause("missed_pawn")
+    assert cause(*missed, cp=451) == Cause("pawn")
+
+
+def test_a_pawn_that_changes_hands_late_in_the_line_is_not_named():
+    waiting = "g8h8 g1h1 h8g8 h1g1 "
+    assert cause(ROOK_HITS_A2, "h2h3", "b1a1 g8g7", waiting + "a4a2 g1h2") == Cause("lost_pawn")
+    assert cause(ROOK_HITS_A2, "h2h3", "b1a1 g8g7", waiting + "g8h8 g1h1 a4a2 h1g1") == Cause("pawn")
+
+
+def test_a_pawn_that_the_best_move_loses_too_is_not_the_reason():
+    fen = "6k1/8/8/8/r7/8/PP3PPP/6K1 w - - 0 1"
+    assert cause(fen, "h2h3", "g1f1 a4a2 h2h3", "a4a2 g1h1 g8h8 h1g1 h8g8 g1h1 a2b2 h1g1") == Cause("pawn")
+
+
+def test_giving_a_rook_for_a_knight_is_not_losing_a_pawn():
+    # White takes the knight, loses the rook, and wins a pawn back.
+    fen = "5k2/p7/8/2Np4/4n3/8/8/4R1K1 w - - 0 1"
+    assert cause(fen, "e1e4", "g1g2 f8f7", "d5e4 g1g2 f8f7 c5e4 a7a6") == Cause("pawn")
+
+
+def test_a_pawn_that_was_not_taken_back_is_lost():
+    # Black has just taken a pawn on a5.
+    fen = "6k1/8/8/r7/8/8/5PPP/R5K1 w - - 0 1"
+    assert cause(fen.replace("r7", "p7"), "h2h3", "a1a5 g8g7", "a5a4 g1h2", taken=("a5", 1)) == Cause("lost_pawn")
+
+
+def test_missing_an_en_passant_capture():
+    fen = "4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1"
+    assert cause(fen, "e1e2", "e5d6 e8f7 e1e2", "e8e7 e2e3") == Cause("missed_pawn")
+
+
+TWO_ROOKS = "7r/p5k1/8/2p5/R1R4P/8/8/6K1 w - - 0 1"
+
+
+def test_taking_the_wrong_pawn_is_not_missing_one():
+    assert cause(TWO_ROOKS, "c4c5", "a4a7 g7g6 g1g2", "h8h4 g1g2") == Cause("pawn")
+
+
+def test_a_pawn_that_is_won_for_good_only_late_in_the_line_is_not_named():
+    line = "a4a7 g7g6 g1g2 h8h4 g2g3 h4h8 c4c5 g6f6"
+    assert cause(TWO_ROOKS, "g1h1", line, "a7a6 h1g1") == Cause("pawn")
+
+
+def test_a_quiet_move_that_wins_a_pawn_must_be_clearly_best():
+    line = "a4a5 g8h8 a5d5 h8g8"
+    fen = "6k1/5ppp/8/3p4/R7/8/5PPP/6K1 w - - 0 1"
+    reply = "d5d4 g1h2"
+    assert cause(fen, "h2h3", line, reply, cp=150, second=50) == Cause("missed_pawn")
+    assert cause(fen, "h2h3", line, reply, cp=150, second=51) == Cause("pawn")
+    assert cause(fen, "h2h3", line, reply, cp=150) == Cause("pawn")  # no other legal move to compare with
+    assert cause(fen, "h2h3", line, reply, cp=201, second=0) == Cause("pawn")
+    later = "g1h1 g8h8 a4a5 h8g8 a5d5 g8h8"
+    assert cause(fen, "h2h3", later, reply, cp=150, second=0) == Cause("pawn")
 
 
 def test_a_line_that_ends_in_the_middle_of_a_trade_is_read_to_the_last_quiet_point():

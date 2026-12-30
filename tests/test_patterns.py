@@ -3,7 +3,7 @@ import pytest
 from gambit_ai.chesscom import Game
 from gambit_ai.facts import GameFacts, MoveFact
 from gambit_ai.openings import Opening
-from gambit_ai.patterns import after_opening, find_chances, find_patterns, pick_practice, summarise
+from gambit_ai.patterns import after_opening, find_chances, find_patterns, find_pawns, pick_practice, summarise
 from gambit_ai.scoring import accuracy
 from gambit_ai.tactics import Cause
 
@@ -343,3 +343,12 @@ def test_a_winning_position_on_the_last_turn_counts(players_turn, reached):
 def test_mistakes_without_a_named_cause_are_counted():
     context = summarise([facts(mistake("hanging"), mistake("pawn"), mistake("no_material"), mistake("no_material"), fact())])
     assert (context.mistakes, context.about_a_pawn, context.no_material) == (4, 1, 2)
+
+
+def test_pawns_are_counted_apart_from_the_patterns_worth_ranking():
+    games = [facts(*[mistake("lost_pawn", 20.0)] * 6, mistake("hanging"), opponent=[mistake("missed_pawn")])]
+    ranked, rare = find_patterns(games)
+    assert not {"lost_pawn", "missed_pawn"} & {p.key for p in ranked + rare}
+    lost, missed = find_pawns(games)
+    assert (lost.title, lost.occurrences, lost.opponents, lost.total_loss) == ("Lost a pawn", 6, 0, 120.0)
+    assert (missed.title, missed.occurrences, missed.opponents) == ("Missed winning a pawn", 0, 1)

@@ -2,7 +2,7 @@
 
 from gambit_ai.facts import GameFacts, MoveFact
 from gambit_ai.markdown import table
-from gambit_ai.patterns import EARLY_RESIGNATION, TITLES, own_moves, quality
+from gambit_ai.patterns import EARLY_RESIGNATION, PAWN_TITLES, TITLES, own_moves, quality
 from gambit_ai.scoring import MISTAKE
 
 INACCURACY = 5
@@ -123,9 +123,10 @@ def _change(move: MoveFact) -> str:
 
 
 def _why(move: MoveFact) -> str:
-    if move.cause is None or move.cause.key not in TITLES:
+    titles = TITLES | PAWN_TITLES
+    if move.cause is None or move.cause.key not in titles:
         return ""
-    return TITLES[move.cause.key] + (f" ({move.cause.tactic})" if move.cause.tactic else "")
+    return titles[move.cause.key] + (f" ({move.cause.tactic})" if move.cause.tactic else "")
 
 
 def _phases(facts: GameFacts) -> list[str]:

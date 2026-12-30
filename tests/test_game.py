@@ -162,3 +162,7 @@ def test_phases_leave_out_the_moves_of_the_named_opening():
     replies = [move(2, white=False, phase="opening", loss=20.0), move(3, white=False, phase="opening")]  # plies 3, 5
     report = text(*book, move(4, phase="opening"), theirs=replies)
     assert "| Opening | 100 | 100 | 0 of 1 | 0 of 1 |" in report
+
+
+def test_a_pawn_is_named_as_the_reason():
+    assert "Better was d5. Lost a pawn." in text(move(14, loss=30.0, cause=Cause("lost_pawn")))

@@ -295,12 +295,22 @@ def test_time_class_is_named_when_chosen():
     assert "No blitz games to report from the last 30 days." in render([], 30, [], "Alice", "blitz")
 
 
-def test_report_says_how_many_mistakes_have_no_named_cause():
+def test_report_says_how_many_mistakes_stay_unexplained():
     pawns = [fact(loss=20.0, cause=Cause("pawn"))] * 9
     others = [fact(loss=20.0, cause=Cause("no_material"))] * 6
-    text = report(facts(*hanging(5), *pawns, *others))
-    assert "5 of your 20 mistakes have one of these causes." in text
-    assert "9 came down to a pawn or two, and 6 were about something other than material" in text
+    text = report(facts(*hanging(5), *causes("lost_pawn", 2), *pawns, *others))
+    assert "7 of your 22 mistakes have one of these causes. This report cannot explain the other 15 yet:" in text
+    assert "9 were partly about a pawn or two, and 6 were about something other than material" in text
+    assert "cannot explain" not in report(facts(*hanging(5)))
+
+
+def test_pawns_are_only_also_seen():
+    text = report(*[facts(*causes("lost_pawn", 2, 50.0), *causes("missed_pawn", 1, 50.0), *hanging(1))] * 25)
+    assert "| Lost a pawn | 50 | 0 | 2500 |" in text and "| Missed winning a pawn | 25 | 0 | 1250 |" in text
+    assert "decide fewer games" in text
+    assert "### 1. Left material hanging" in text and "### 2" not in text
+    assert "pawn" not in text.split("## What to learn")[1].split("## Work on these")[0].replace("pawn or two", "")
+    assert "decide fewer games" not in report(facts(*hanging(4)))
 
 
 def test_the_longest_repeated_line_of_each_opening():

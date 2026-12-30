@@ -29,6 +29,7 @@ from gambit_ai.patterns import (
     Score,
     find_chances,
     find_patterns,
+    find_pawns,
     pick_practice,
     summarise,
 )
@@ -134,7 +135,7 @@ def render(games: list[GameFacts], days: int, notices: list[str], username: str,
             _header(games, kind),
             *notes,
             *_learn(find_points(games, context, ranked, chances, leaks)),
-            *_patterns(ranked, rare, context, len(games)),
+            *_patterns(ranked, rare, find_pawns(games), context, len(games)),
             *_practice(pick_practice(games)),
             *_chances(chances),
             *_openings(context.openings, len(games)),
@@ -291,7 +292,9 @@ def _shown(move: MoveFact | None) -> str:
     )
 
 
-def _patterns(ranked: list[Pattern], rare: list[Pattern], context: Context, games: int) -> list[str]:
+def _patterns(
+    ranked: list[Pattern], rare: list[Pattern], pawns: list[Pattern], context: Context, games: int
+) -> list[str]:
     blocks = ["## Work on these"]
     if ranked:
         blocks.append("The kinds of mistake that cost you the most win chance in total.")
@@ -301,16 +304,20 @@ def _patterns(ranked: list[Pattern], rare: list[Pattern], context: Context, game
         blocks.append(
             f"Nothing repeated often enough to rank (a cause needs {MIN_OCCURRENCES} or more cases)."
         )
-    others = ranked[FINDINGS:] + [p for p in rare if p.occurrences]
+    pawns = [p for p in pawns if p.occurrences]
+    others = ranked[FINDINGS:] + pawns + [p for p in rare if p.occurrences]
+    others.sort(key=lambda p: p.total_loss, reverse=True)
     if others:
         rows = [f"| {p.title} | {p.occurrences} | {p.opponents} | {p.total_loss:.0f} |" for p in others]
         blocks += ["**Also seen:**", table(["Cause", "You", "Opponents", "Win-chance points lost in total"], rows)]
+    if pawns:
+        blocks.append("Mistakes about a single pawn are only counted here, because they decide fewer games.")
     unnamed = context.about_a_pawn + context.no_material
     if unnamed:
         blocks.append(
             f"{context.mistakes - unnamed} of your {context.mistakes} mistakes have one of these causes. "
-            f"Of the rest, {context.about_a_pawn} came down to a pawn or two, and {context.no_material} "
-            "were about something other than material, such as a poor plan or a weakened king. This report cannot explain those yet."
+            f"This report cannot explain the other {unnamed} yet: {context.about_a_pawn} were partly about a pawn or two, "
+            f"and {context.no_material} were about something other than material, such as a poor plan or a weakened king."
         )
     return blocks
 

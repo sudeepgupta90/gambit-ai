@@ -27,7 +27,8 @@ what to work on:
 - **What to learn**: up to five points, each with the numbers behind it, an example and one thing to do. A point
   appears only if enough of your games support it.
 - **The three kinds of mistake that cost you most**, each with examples and one thing to do about it. It counts how
-  often your opponents make the same mistakes, so you can see what is really a weakness.
+  often your opponents make the same mistakes, so you can see what is really a weakness. A table below them counts the
+  other kinds, and the single pawns you lost or could have won.
 - **Positions to try**: wins you missed in your own games, with a hint and a link to the board.
 - **Tactics**: how many chances you found, from hanging pieces and forks to forced mates.
 - **Openings**: how each one scores, how often you were ahead, level or behind after 10 moves, the kind of
@@ -35,7 +36,7 @@ what to work on:
   change: the same move costing you 5 or more points of win chance in at least two games, with the move to play instead.
 - **Your games in numbers**: results by colour, and accuracy in the opening, middlegame and endgame.
 
-It cannot explain every mistake. The report says how many it could not name.
+It cannot explain every mistake. The report says how many stay unexplained.
 
 ## Install
 

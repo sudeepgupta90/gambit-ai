@@ -30,6 +30,8 @@ TITLES = {
     "missed_recapture": "Did not take back",
     "missed_break": "Missed pawn break",
 }
+# Never ranked or taught: a single pawn decides fewer games than the mistakes above.
+PAWN_TITLES = {"lost_pawn": "Lost a pawn", "missed_pawn": "Missed winning a pawn"}
 
 
 @dataclass(frozen=True)
@@ -101,7 +103,7 @@ class OpeningDetail:
 @dataclass(frozen=True)
 class Context:
     mistakes: int
-    about_a_pawn: int  # mistakes with no named cause that cost about a pawn
+    about_a_pawn: int  # mistakes with no named cause that are partly about a pawn or two
     no_material: int  # mistakes with no named cause and no material change
     reached_winning: int
     winning_not_won: int
@@ -114,17 +116,26 @@ class Context:
 
 def find_patterns(games: list[GameFacts]) -> tuple[list[Pattern], list[Pattern]]:
     """Return the causes worth ranking, costliest first, and the rare ones."""
+    patterns = sorted(_count(games, TITLES), key=lambda p: p.total_loss, reverse=True)
+    ranked = [p for p in patterns if p.occurrences >= MIN_OCCURRENCES]
+    rare = [p for p in patterns if p.occurrences < MIN_OCCURRENCES]
+    return ranked, rare
+
+
+def find_pawns(games: list[GameFacts]) -> list[Pattern]:
+    """Return the mistakes about a single pawn."""
+    return _count(games, PAWN_TITLES)
+
+
+def _count(games: list[GameFacts], titles: dict[str, str]) -> list[Pattern]:
+    """Return one pattern for each title, whether or not it occurred."""
     mine, theirs = defaultdict(list), Counter()
     for game in games:
         for move in game.moves:
             if move.cause:
                 mine[move.cause.key].append(move)
         theirs.update(move.cause.key for move in game.opponent_moves if move.cause)
-    patterns = [_pattern(key, title, mine[key], theirs[key]) for key, title in TITLES.items()]
-    patterns.sort(key=lambda p: p.total_loss, reverse=True)
-    ranked = [p for p in patterns if p.occurrences >= MIN_OCCURRENCES]
-    rare = [p for p in patterns if p.occurrences < MIN_OCCURRENCES]
-    return ranked, rare
+    return [_pattern(key, title, mine[key], theirs[key]) for key, title in titles.items()]
 
 
 def find_chances(games: list[GameFacts]) -> list[Chances]:

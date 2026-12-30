@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 import chess
 
-from gambit_ai.scoring import PIECE_VALUES, is_pawn_break, win_chance
+from gambit_ai.scoring import PIECE_VALUES, is_pawn_break, limit_cp, win_chance
 from gambit_ai.store import PositionEval
 
 MATERIAL = 2  # pawns' worth: ignores single pawns, but counts losing a rook for a minor piece
@@ -13,6 +13,12 @@ ONLY_MOVE_MARGIN = 10  # points of win chance by which the best move must beat t
 PLAYABLE = 35  # win chance below which a chance no longer matters
 PIECE = 3  # a knight or bishop, the least that is more than a pawn
 LONG_MATE = "mate in 4 or more"
+# The limits for naming a pawn come from checking examples by hand. Beyond them, the pawn was often not the reason.
+PAWN_SOON = 5  # half-moves within which the pawn must change hands, because later moves in a line are guesses
+LOST_PAWN_CP = 250  # losing more than this means that something else went wrong too
+MISSED_PAWN_CP = 450  # winning a pawn usually brings more with it than losing one costs
+QUIET_PAWN_CP = 200  # stricter when the best move does not take the pawn itself
+QUIET_PAWN_MARGIN = 100  # and then the second-best move must be about a pawn worse
 
 # The square and value of what the opponent has just captured, or None.
 Taken = tuple[str, int] | None
@@ -54,7 +60,9 @@ def diagnose(board: chess.Board, move: chess.Move, before: PositionEval, after: 
             return Cause("missed_tactic", _tactic(board, before.line, ply))
     if before.best is not None and is_pawn_break(board, chess.Move.from_uci(before.best)):
         return Cause("missed_break")
-    return Cause("pawn" if kept - got >= 1 else "no_material")
+    if kept - got < 1:
+        return Cause("no_material")
+    return Cause(_pawn(board, move, before, after, best, actual, _taken_back(before, taken)) or "pawn")
 
 
 def chance(board: chess.Board, evaluation: PositionEval, taken: Taken) -> str | None:
@@ -76,6 +84,48 @@ def chance(board: chess.Board, evaluation: PositionEval, taken: Taken) -> str | 
     if tactic is None and (ply == 1 or _takes_freely(board, evaluation.line)):
         return "hanging piece"
     return tactic or "other tactic"
+
+
+def _pawn(
+    board: chess.Board,
+    move: chess.Move,
+    before: PositionEval,
+    after: PositionEval,
+    best: list[tuple[int, int]],
+    actual: list[tuple[int, int]],
+    taken_back: int,
+) -> str | None:
+    """Say whether a pawn was lost or not won, or return None if that is not clearly the reason."""
+    cost = limit_cp(before.cp) + limit_cp(after.cp)
+    # Taking back only restores the balance, so count from there.
+    best = [(ply, balance - taken_back) for ply, balance in best]
+    actual = [(ply, balance - taken_back) for ply, balance in actual]
+    kept, got = best[-1][1], actual[-1][1]
+    if got <= -1 and -got >= kept:
+        swapped = any(0 < ply <= PAWN_SOON and balance <= -MATERIAL for ply, balance in actual)
+        lost = _changed_hands([(ply, -balance) for ply, balance in actual]) <= PAWN_SOON
+        return "lost_pawn" if cost <= LOST_PAWN_CP and kept >= 0 and lost and not swapped else None
+    if kept < 1 or _takes_pawn(board, move):
+        return None
+    won = _changed_hands(best)
+    if _takes_pawn(board, chess.Move.from_uci(before.best)):
+        return "missed_pawn" if cost <= MISSED_PAWN_CP and won <= PAWN_SOON else None
+    clear = before.second is not None and before.cp - before.second >= QUIET_PAWN_MARGIN
+    return "missed_pawn" if cost <= QUIET_PAWN_CP and won <= PAWN_SOON - 2 and clear else None
+
+
+def _changed_hands(points: list[tuple[int, int]]) -> float:
+    """Half-moves after which the balance is at least a pawn up, and stays so to the end of the line."""
+    since = math.inf
+    for ply, balance in reversed(points):
+        if ply == 0 or balance < 1:
+            break
+        since = ply
+    return since
+
+
+def _takes_pawn(board: chess.Board, move: chess.Move) -> bool:
+    return board.is_en_passant(move) or board.piece_type_at(move.to_square) == chess.PAWN
 
 
 def _balance(board: chess.Board, colour: chess.Color) -> int:
