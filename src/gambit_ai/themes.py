@@ -22,7 +22,7 @@ TACTICS = {
     "promotion": "Pawn promotion",
 }
 LOOSE, MATES, BREAKS = "Loose pieces", "Checkmate patterns", "Pawn breaks"
-CENTRE = "Centre pawn pushes"
+CENTRE, SILENT = "Centre pawn pushes", "Quiet winning moves"
 CAUSES = {
     "hanging": LOOSE,
     "missed_material": LOOSE,
@@ -31,6 +31,7 @@ CAUSES = {
     "missed_break": BREAKS,
 }
 QUIET = {"pawn", "no_material"}  # mistakes for which the report has no cause
+LOUD = set("x+#=")  # in the notation of captures, checks and promotions
 ALLOWED = {"hanging", "allowed_tactic", "allowed_mate"}
 CENTRE_PUSH = re.compile("[de][1-8]")  # captures have an x after the first letter
 
@@ -78,6 +79,8 @@ def theme_of(move: MoveFact) -> str | None:
         return None
     if move.cause.tactic:
         return TACTICS.get(move.cause.tactic)
+    if move.cause.key == "missed_tactic":
+        return None if set(move.best) & LOUD else SILENT
     if move.cause.key in QUIET:
         return CENTRE if move.phase != "endgame" and CENTRE_PUSH.match(move.best) else None
     return CAUSES.get(move.cause.key)

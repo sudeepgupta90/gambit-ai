@@ -36,7 +36,7 @@ from gambit_ai.patterns import (
     summarise,
 )
 from gambit_ai.scoring import LAST_OPENING_MOVE
-from gambit_ai.themes import ALLOWED, BREAKS, CENTRE, LOOSE, MATES, Theme, find_themes
+from gambit_ai.themes import ALLOWED, BREAKS, CENTRE, LOOSE, MATES, SILENT, Theme, find_themes
 from gambit_ai.wording import (
     ACTIONS,
     LESSONS,
@@ -107,6 +107,7 @@ MEANINGS = {
     LOOSE: "A piece can be taken for nothing, or for less than it is worth.",
     MATES: "The king can be checkmated by force.",
     BREAKS: "A pawn move attacks an enemy pawn, to open lines or free your pieces.",
+    SILENT: "A move that takes nothing and gives no check, but wins something soon after.",
     CENTRE: "The better move was to push the d-pawn or e-pawn.",
 }
 CAUSE_HINTS = {

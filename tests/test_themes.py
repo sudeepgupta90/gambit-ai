@@ -49,7 +49,8 @@ def test_other_quiet_mistakes_are_no_theme(fields):
 
 
 def test_a_tactic_without_a_name_is_no_theme():
-    assert names(in_games(30, "missed_tactic")) == []
+    assert names(in_games(30, "allowed_tactic")) == []
+    assert names(in_games(30, "missed_tactic", best="Nxd5")) == []
 
 
 def test_rare_themes_are_left_out():
@@ -116,3 +117,21 @@ def test_a_small_surplus_in_one_opening_can_be_luck():
     caro = [type(g)(g.game, g.moves, g.opponent_moves, g.final_win_chance, False, CARO) for g in caro]
     rest = in_games(118, "missed_break", first=100) + [facts(number=n) for n in range(300, 602)]
     assert find_themes(caro + rest)[0].opening is None
+
+
+QUIET_BOARD = "4k3/8/8/3p4/8/2N5/8/4K3 w - - 0 14"
+
+
+@pytest.mark.parametrize("best, expected", [
+    ("Nb5", ["Quiet winning moves"]), ("Nxd5", []), ("Nb5+", []), ("Nb5#", []), ("a8=Q", []),
+])
+def test_an_unnamed_tactic_that_starts_quietly_is_a_theme(best, expected):
+    assert names(in_games(10, "missed_tactic", best=best, fen=QUIET_BOARD)) == expected
+
+
+def test_a_named_tactic_keeps_its_name():
+    assert names(in_games(10, "missed_tactic", "fork", best="Nb5")) == ["Forks"]
+
+
+def test_a_quiet_start_is_no_theme_when_the_opponent_got_the_tactic():
+    assert names(in_games(10, "allowed_tactic", best="Nb5")) == []
