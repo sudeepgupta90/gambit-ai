@@ -7,7 +7,7 @@ import sqlite3
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from typing import Annotated
 
@@ -21,6 +21,7 @@ from gambit_ai.facts import GameFacts, derive
 from gambit_ai.focus import load_week, save_week
 from gambit_ai.game import render_game
 from gambit_ai.plan import render_plan
+from gambit_ai.progress import first_day, render_progress
 from gambit_ai.report import render
 from gambit_ai.stockfish import EngineSetupError, find_stockfish, install_stockfish
 from gambit_ai.store import Store
@@ -113,6 +114,19 @@ def _plan_command(
     raise typer.Exit(context.obj(_plan, options, new))
 
 
+@app.command("progress")
+def _progress_command(
+    context: typer.Context,
+    days: Days = None,
+    username: Username = None,
+    time_class: TimeClass = None,
+    workers: Workers = None,
+) -> None:
+    """See whether your weaknesses are shrinking. Options override data/config.toml."""
+    options = {"days": days, "username": username, "time_class": time_class, "workers": workers}
+    raise typer.Exit(context.obj(_show_progress, options))
+
+
 @app.command("game")
 def _game_command(
     context: typer.Context,
@@ -139,7 +153,7 @@ def _run(command, options: dict, args: tuple, tools: Tools) -> int:
         _say(" ".join(str(error).split()))
         return 1
     except (OSError, sqlite3.Error) as error:
-        _say(" ".join(f"Could not use the files in {tools.root / 'data'} (gambit.db, reports, plans): {error}".split()))
+        _say(" ".join(f"Could not use the files in {tools.root / 'data'} (gambit.db, reports, plans, progress): {error}".split()))
         return 1
     return 0
 
@@ -154,18 +168,39 @@ def _report(settings: Settings, tools: Tools) -> None:
 def _plan(settings: Settings, tools: Tools, new: bool) -> None:
     facts, notices = _recent_facts(settings, tools, "plan")
     found, today = find(facts), _today(tools)
-    folder, player = tools.root / "data" / "plans", f"{settings.username.lower()}-{settings.time_class}"
-    stored = folder / f"{player}.json"
+    stored = _week_file(settings, tools)
     week = this_week(found, load_week(stored), today, new)
     if week.focus:  # otherwise keep the stored one, which knows the positions already shown
         save_week(stored, week)
     text = render_plan(found, week, settings.days, notices, settings.username, settings.time_class)
-    _publish(text, folder / f"{today}-{player}.md", "Plan")
+    _publish(text, stored.with_name(f"{today}-{stored.stem}.md"), "Plan")
 
 
-def _recent_facts(settings: Settings, tools: Tools, output: str) -> tuple[list[GameFacts], list[str]]:
-    """Download and analyse the recent games. Return the facts, and what the reader of the `output` must know."""
-    since = tools.now - timedelta(days=settings.days)
+def _show_progress(settings: Settings, tools: Tools) -> None:
+    week, today = load_week(_week_file(settings, tools)), _today(tools)
+    history = week.history if week else ()
+    since = datetime.combine(first_day(history, settings.days, today), time())
+    # The focuses are compared with games from before them, which can be older than --days.
+    facts, notices = _recent_facts(settings, tools, "progress report", since.astimezone(timezone.utc))
+    text = render_progress(
+        facts, history, settings.days, notices, settings.username, settings.time_class, tools.now
+    )
+    name = f"{today}-{settings.username.lower()}-{settings.time_class}-{settings.days}-days.md"
+    _publish(text, tools.root / "data" / "progress" / name, "Progress")
+
+
+def _week_file(settings: Settings, tools: Tools) -> Path:
+    return tools.root / "data" / "plans" / f"{settings.username.lower()}-{settings.time_class}.json"
+
+
+def _recent_facts(
+    settings: Settings, tools: Tools, output: str, since: datetime | None = None
+) -> tuple[list[GameFacts], list[str]]:
+    """Download and analyse the games since then, by default those of the last `settings.days` days.
+
+    Return the facts, and what the reader of the `output` must know.
+    """
+    since = since or tools.now - timedelta(days=settings.days)
     notices = []
     with Store(tools.root / "data" / "gambit.db") as store:
         network_error = _download(store, settings.username, since, tools)

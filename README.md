@@ -4,8 +4,8 @@
 
 A personal chess coach that finds the recurring weaknesses in your own games and helps you fix them.
 
-> **Status:** early. It reports on your recent games, shows what decided a single game, and writes a study plan for the
-> week. It cannot tell you yet whether a weakness is shrinking.
+> **Status:** early. It reports on your recent games, shows what decided a single game, writes a study plan for the
+> week, and tells you whether a weakness is shrinking or it is too early to say.
 
 ## The idea
 
@@ -42,6 +42,10 @@ what to work on:
 `gambit plan` turns the report into a plan for one week, about 20 minutes a day, with one thing to work on: puzzles on
 Lichess, up to five positions from your own games with the answers at the end, one task for the week, and one habit for
 every game. With too few games to pick one thing, it gives a light general plan.
+
+`gambit progress` compares your games since each focus of your plans began with those before it, and the newer half of
+your recent games with the older half. It calls a change real only if luck would hardly ever explain it. Often the honest
+answer is that it is too early to tell, and then it says about how many games are still needed.
 
 The report cannot explain every mistake. It says how many stay unexplained.
 
@@ -89,6 +93,16 @@ play more games. After that, the same command makes a new plan. It may choose th
 you have not seen yet, until all are used. Add `--new` to choose again sooner. Each username and time class has its own
 plan.
 
+To see whether your weaknesses are shrinking:
+
+```sh
+.venv/bin/gambit progress
+```
+
+It takes the same options as the report. It follows the current focus of your plan and up to two earlier ones. To compare
+them, it also looks at the 180 days before each focus began, even if `--days` is shorter. It never claims that the plan
+caused a change.
+
 To look at one game, give its Chess.com link, or nothing for your latest game:
 
 ```sh
@@ -120,8 +134,9 @@ A path in the config file comes first, then `engines/stockfish`, then `PATH`.
 ## Your data
 
 Everything stays in the project's `data/` folder, which git ignores: your settings, the downloaded games and their
-analysis (`gambit.db`), the reports (`reports/`), and the plans with your current week (`plans/`). The only
-detail about you that is sent out is your username, to Chess.com, to download your games.
+analysis (`gambit.db`), the reports (`reports/`), the plans with your current week and earlier focuses (`plans/`), and
+the progress pages (`progress/`). The only detail about you that is sent out is your username, to Chess.com, to
+download your games.
 
 ## Inspiration
 

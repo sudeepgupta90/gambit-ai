@@ -720,3 +720,56 @@ def test_plan_help_lists_the_options(capsys):
     text = capsys.readouterr().out
     for option in ("--days", "--username", "--time-class", "--workers", "--new"):
         assert option in text
+
+
+def run_progress(root, fetch, *args, now=NOW, engines=None):
+    return main(["progress", *args], root=root, fetch=fetch, engine_factory=engines or FakeEngines(), now=now)
+
+
+def test_the_progress_is_printed_and_saved(root, chesscom, capsys):
+    assert run_progress(root, chesscom) == 0
+
+    out, err = capsys.readouterr()
+    path = root / "data" / "progress" / f"{NOW.astimezone().date()}-alice-all-180-days.md"
+    assert out == path.read_text() and f"Progress saved to {path}" in err
+    assert out.startswith("# Progress for alice") and "`gambit plan`" in out
+    assert not (root / "data" / "plans").exists()
+
+
+def test_the_progress_follows_the_plan(root, record, capsys, focuses):
+    fetch = FakeChessCom({(2026, 12): [record()], (2026, 5): [record(2, NOW - timedelta(days=230))]})
+    run_plan(root, fetch, "--days", "30", now=NOW - timedelta(days=60))
+    capsys.readouterr()
+
+    assert run_progress(root, fetch, "--days", "30") == 0
+
+    out = capsys.readouterr().out
+    assert "first chosen on 31 Oct 2026" in out
+    assert "| The 180 days before | 1 |" in out and "| Since then | 1 |" in out  # although --days is 30
+    assert "## The last 15 days against the 15 days before" in out and "There is 1 game in the last 15 days" in out
+
+
+def test_the_progress_leaves_the_plan_alone(root, chesscom, focuses):
+    run_plan(root, chesscom)
+    [stored] = (root / "data" / "plans").glob("*.json")
+    before = stored.read_bytes()
+
+    assert run_progress(root, chesscom, now=NOW + timedelta(days=20)) == 0
+
+    assert stored.read_bytes() == before
+
+
+def test_failed_games_are_mentioned_in_the_progress(root, record, capsys):
+    def fail(board):
+        raise chess.engine.EngineError("crashed")
+
+    assert run_progress(root, FakeChessCom({(2026, 12): [record(1)]}), engines=FakeEngines(on_evaluate=fail)) == 0
+
+    assert "1 game could not be analysed and is not in this progress report." in capsys.readouterr().out
+
+
+def test_progress_help_lists_the_options(capsys):
+    assert main(["progress", "--help"]) == 0
+    text = capsys.readouterr().out
+    for option in ("--days", "--username", "--time-class", "--workers"):
+        assert option in text

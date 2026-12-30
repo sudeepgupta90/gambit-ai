@@ -47,6 +47,10 @@ def count_times(count: int) -> str:
     return "once" if count == 1 else f"{count} times"
 
 
+def share(part: int, total: int) -> str:
+    return f"{part} of {total}" + (f" ({part / total:.0%})" if total >= MIN_FOR_PERCENT else "")
+
+
 def few_games_hint(games: int) -> str:
     return f" That is only {count_games(games)}, so take it as a hint."
 

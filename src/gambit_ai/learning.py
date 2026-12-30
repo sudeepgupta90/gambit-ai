@@ -116,7 +116,7 @@ def _weak_spot(games: list[GameFacts], ranked: list[Pattern], chances: list[Chan
         fewer = sum(a < b for a, b in zip(mine, theirs))
         if pattern.occurrences < MIN_CASES or not beyond_luck(more, fewer):
             continue
-        offered = _chances_for(pattern.key, chances)
+        offered = chances_for(pattern.key, chances)
         if offered and not _found_less(offered):
             continue
         spots.append(WeakSpot(sum(count > 0 for count in mine), pattern, offered))
@@ -127,7 +127,7 @@ def _cases(moves: list[MoveFact], key: str) -> int:
     return sum(move.cause is not None and move.cause.key == key for move in moves)
 
 
-def _chances_for(key: str, chances: list[Chances]) -> Chances | None:
+def chances_for(key: str, chances: list[Chances]) -> Chances | None:
     """Add up the chances that this kind of mistake misses, or return None if it misses nothing countable."""
     if key == "missed_mate":
         rows = [row for row in chances if row.kind.startswith("mate")]

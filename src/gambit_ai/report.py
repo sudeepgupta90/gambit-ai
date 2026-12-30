@@ -48,6 +48,7 @@ from gambit_ai.wording import (
     count_games,
     count_times,
     few_games_hint,
+    share,
 )
 
 FINDINGS = 3
@@ -423,12 +424,9 @@ def _chances(chances: list[Chances]) -> list[str]:
     if not chances:
         return []
 
-    def rate(found: int, total: int) -> str:
-        return f"{found} of {total}" + (f" ({found / total:.0%})" if total >= MIN_FOR_PERCENT else "")
-
     rows = [
-        f"| {row.kind.capitalize()} | {rate(row.found, row.total)} "
-        f"| {rate(row.opponents_found, row.opponents_total)} |"
+        f"| {row.kind.capitalize()} | {share(row.found, row.total)} "
+        f"| {share(row.opponents_found, row.opponents_total)} |"
         for row in chances
     ]
     return [
