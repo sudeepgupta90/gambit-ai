@@ -157,6 +157,14 @@ def test_a_slow_opening_needs_ten_games_ahead_on_both_sides():
     assert points(after_ten(70.0, 9) + after_ten(70.0, 20, **caro), SlowOpening) == []
 
 
+def test_the_slowest_of_several_openings_must_stand_out_clearly():
+    # 41% against 63% is beyond luck for one opening, but not for the worst of all of them.
+    caro = dict(family="Caro-Kann Defense", white=False)
+    games = after_ten(70.0, 12, **caro) + after_ten(70.0, 17, **caro, result="resigned")
+    games += after_ten(70.0, 87) + after_ten(70.0, 51, result="resigned")
+    assert points(games, SlowOpening) == []
+
+
 def test_openings_are_fine_when_the_player_mostly_comes_out_ahead():
     slip = fact(loss=40.0)
     lost = [facts(fact(move_number=11, win_before=70.0), slip, result="resigned")] * 5

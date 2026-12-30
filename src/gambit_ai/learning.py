@@ -26,6 +26,8 @@ MIN_CASES = 20  # of one kind of mistake, or chances for one, before comparing w
 MIN_SHARE = 0.1  # of the games in question, before calling something a habit
 LUCK = 0.01  # stricter than the usual 0.05, because eight kinds of mistake are compared at once
 
+WORST_OF_MANY = 1.5  # times the usual margin, about 1 in 300, because the slowest of all openings is picked
+
 
 @dataclass(frozen=True)
 class WeakSpot:
@@ -213,7 +215,7 @@ def _gap(row: OpeningRow) -> float:
     mine, others = row.ahead, row.detail.others_ahead
     if min(mine.games, others.games) < OPENING_GAMES:
         return 0.0
-    return others.score - mine.score - math.hypot(mine.margin, others.margin)
+    return others.score - mine.score - WORST_OF_MANY * math.hypot(mine.margin, others.margin)
 
 
 def _fine_openings(games: list[GameFacts]) -> FineOpenings | None:
