@@ -92,7 +92,7 @@ def _patterns(games: list[GameFacts], context: Context) -> list[str]:
     uncovered = context.mistakes - context.covered_mistakes
     if uncovered:
         blocks.append(
-            f"These patterns cover {context.covered_mistakes} of your {context.mistakes} mistakes. "
+            f"These kinds of mistake, common or rare, cover {context.covered_mistakes} of your {context.mistakes} mistakes. "
             f"The other {uncovered} fit none of them yet."
         )
     return blocks

@@ -179,4 +179,4 @@ def test_time_class_is_named_when_chosen():
 
 def test_report_says_how_much_the_patterns_cover():
     text = report(facts(*hanging(5), *[fact(loss=20.0) for _ in range(15)]))
-    assert "These patterns cover 5 of your 20 mistakes. The other 15 fit none of them yet." in text
+    assert "These kinds of mistake, common or rare, cover 5 of your 20 mistakes. The other 15 fit none of them yet." in text

@@ -88,7 +88,8 @@ def months_between(start: datetime, end: datetime) -> list[tuple[int, int]]:
 
 def fetch_month(username: str, year: int, month: int, opener=urllib.request.urlopen) -> list[dict]:
     """Return the API's records of every game the player finished in a month."""
-    url = f"{API}/{quote(username.lower(), safe="")}/games/{year}/{month:02}"
+    player = quote(username.lower(), safe="")
+    url = f"{API}/{player}/games/{year}/{month:02}"
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
         with opener(request, timeout=TIMEOUT_SECONDS) as response:
