@@ -10,6 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
+from time import sleep
 from typing import Annotated
 
 import chess.engine
@@ -35,7 +36,9 @@ FIRST_LOOK = 40  # games, a few minutes of analysis; only worth it if as many ar
 FIRST_RUN = "Analysing your games. A first run can take half an hour. Ctrl-C keeps what is done."
 ADDRESS = re.compile(r"(?:https?://)?(?:[\w-]+\.)*(chess\.com|lichess\.org)(/.*)", re.IGNORECASE)
 # A player's own link has 12 characters, of which the first 8 name the game.
-LICHESS_GAME = re.compile(r"/([A-Za-z0-9]{8})(?:[A-Za-z0-9]{4})?(?:/(?:white|black))?/?(?:[?#].*)?")
+LICHESS_GAME = re.compile(r"(?:/game)?/([A-Za-z0-9]{8})(?:[A-Za-z0-9]{4})?(?:/(?:white|black))?/?(?:[?#].*)?")
+# Pages of Lichess whose names are as long as the ID of a game.
+LICHESS_PAGES = {"analysis", "bookmark", "features", "insights", "manifest", "practice", "streamer", "timeline", "training"}
 
 # Options that several commands share.
 Days = Annotated[int | None, typer.Option(help="How far back to look (default: 180).")]
@@ -214,7 +217,7 @@ def _show_progress(settings: Settings, tools: Tools) -> None:
     if stored.exists() and not week:
         notices.append(f"Your earlier plans could not be read from {stored.name}, so they are not in this progress report.")
     text = render_progress(
-        facts, history, settings.days, notices, _player(settings), settings.time_class, tools.now
+        facts, history, settings.days, notices, _player(settings), settings.time_class, tools.now, _site_option(settings)
     )
     name = f"{today}-{_file_name(settings)}-{settings.time_class}-{settings.days}-days.md"
     _publish(text, tools.root / "data" / "progress" / name, "Progress")
@@ -231,6 +234,13 @@ def _file_name(settings: Settings) -> str:
 
 def _player(settings: Settings) -> str:
     return settings.username if settings.site == "chess.com" else f"{settings.username} on {settings.site_name}"
+
+
+def _site_option(settings: Settings) -> str:
+    """Return what a command in our advice needs to use this site; nothing if the player never chose a site."""
+    if settings.site == settings.configured_site == "chess.com":
+        return ""
+    return f" --site {settings.site}"
 
 
 def _recent_facts(
@@ -293,10 +303,10 @@ def _game(settings: Settings, tools: Tools, link: str | None, all_moves: bool) -
         if game is None:
             if number is None:
                 raise CommandError(f"No games found for {_player(settings)} in the last {settings.days} days.")
-            of_site, option = ("", "") if settings.site == "chess.com" else ("Lichess ", " --site lichess")
+            of_site = "" if settings.site == "chess.com" else "Lichess "
             raise CommandError(
                 f"Game {number} is not among {settings.username}'s {of_site}games of the last {settings.days} days. "
-                f"For an older one, first run: gambit report{option} --days N"
+                f"For an older one, first run: gambit report{_site_option(settings)} --days N"
             )
         facts, failed = _facts(
             [game], store, settings, tools, "Analysing the game. This takes about half a minute."
@@ -317,7 +327,7 @@ def _parse_link(link: str, settings: Settings) -> tuple[str, str, str | None]:
     address = ADDRESS.fullmatch(text)
     if address and address[1].lower() == "lichess.org":
         number = LICHESS_GAME.fullmatch(address[2])
-        if number:
+        if number and number[1].lower() not in LICHESS_PAGES:
             return "lichess", number[1], None
     elif address:
         path = address[2].lower()
@@ -325,7 +335,10 @@ def _parse_link(link: str, settings: Settings) -> tuple[str, str, str | None]:
         if number:
             kind = re.search(r"/(live|daily)\b", path)
             return "chess.com", number[1], kind and kind[1]
-    elif re.fullmatch(r"\d+" if settings.site == "chess.com" else r"[A-Za-z0-9]{8}", text):
+    elif (
+        re.fullmatch(r"\d+" if settings.site == "chess.com" else r"[A-Za-z0-9]{8}", text)
+        and text.lower() not in LICHESS_PAGES
+    ):
         return settings.site, text, None
     number = "number" if settings.site == "chess.com" else "ID"
     raise CommandError(f"{link} is not a {settings.site_name} game link or {number}.")
@@ -377,7 +390,7 @@ def _download(store: Store, settings: Settings, since: datetime, tools: Tools) -
     _say(f"Downloading games from {settings.site_name}...")
     try:
         if settings.site == "lichess":
-            lichess.download(store, settings.username, since, tools.now, tools.lichess_opener)
+            lichess.download(store, settings.username, since, tools.lichess_opener, _wait_for_lichess)
         else:
             _download_months(store, settings.username, since, tools)
     except UnknownPlayer as error:
@@ -385,6 +398,11 @@ def _download(store: Store, settings: Settings, since: datetime, tools: Tools) -
     except NetworkError as error:
         return error
     return None
+
+
+def _wait_for_lichess(seconds: int) -> None:
+    _say(f"Lichess is busy. Trying again in {seconds} seconds...")
+    sleep(seconds)
 
 
 def _download_months(store: Store, username: str, since: datetime, tools: Tools) -> None:

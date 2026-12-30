@@ -56,13 +56,26 @@ class Store:
     def __init__(self, path: Path | str):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path)
-        self._prepare()
+        try:
+            self._prepare()
+        except BaseException:
+            self.db.close()
+            raise
 
     def _prepare(self) -> None:
         """Create the tables, or bring an older database up to date."""
-        [version] = self.db.execute("PRAGMA user_version").fetchone()
+        if self._version() == SCHEMA_VERSION:
+            return
+        with self.db:
+            # Another run may be doing the same: wait for it, and only then look at what is left to do.
+            self.db.execute("BEGIN IMMEDIATE")
+            self._upgrade(self._version())
+
+    def _version(self) -> int:
+        return self.db.execute("PRAGMA user_version").fetchone()[0]
+
+    def _upgrade(self, version: int) -> None:
         if version > SCHEMA_VERSION:
-            self.db.close()
             raise sqlite3.DatabaseError("this database was made by a newer version of gambit")
         if version < 2:
             # Version 1 had no engine lines, so its games need analysing again.
@@ -70,7 +83,9 @@ class Store:
         columns = [name for _, name, *_ in self.db.execute("PRAGMA table_info(games)")]
         if columns and "site" not in columns:  # version 2 knew only Chess.com
             self.db.execute("ALTER TABLE games ADD COLUMN site TEXT NOT NULL DEFAULT 'chess.com'")
-        self.db.executescript(f"{SCHEMA} PRAGMA user_version = {SCHEMA_VERSION};")
+        for statement in SCHEMA.split(";"):  # not executescript, which would end the transaction first
+            self.db.execute(statement)
+        self.db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
     def __enter__(self) -> "Store":
         return self

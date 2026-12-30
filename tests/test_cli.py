@@ -967,7 +967,7 @@ def test_an_unknown_lichess_player(root, lichess, capsys):
 
 @pytest.mark.parametrize("link", [
     "https://lichess.org/abcd1234", "lichess.org/abcd1234/black", "https://lichess.org/abcd1234/white#24",
-    "https://lichess.org/abcd1234wxyz", "https://www.lichess.org/abcd1234?x=1", " https://lichess.org/abcd1234/ ",
+    "https://lichess.org/abcd1234wxyz", "https://lichess.org/game/abcd1234/black", "https://www.lichess.org/abcd1234?x=1", " https://lichess.org/abcd1234/ ",
 ])
 def test_a_lichess_link_picks_the_site(root, lichess, capsys, link):
     assert run_lichess(root, lichess("ABCD1234", "abcd1234", "zzzz9999"), "game", link, site=()) == 0
@@ -993,7 +993,10 @@ def test_an_id_of_digits_is_a_lichess_game_on_lichess(root, lichess, capsys):
     assert "https://lichess.org/12345678\n" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("link", ["https://lichess.org/@/alice", "https://notlichess.org/abcd1234", "abcd", "abcd1234x"])
+@pytest.mark.parametrize("link", ["https://lichess.org/@/alice", "https://notlichess.org/abcd1234", "abcd", "abcd1234x",
+    "https://lichess.org/training", "lichess.org/analysis/", "https://lichess.org/streamer?x=1", "https://lichess.org/Practice",
+    "https://lichess.org/insights", "https://lichess.org/timeline", "https://lichess.org/features", "training",
+])
 def test_other_lichess_addresses_are_rejected(root, lichess, capsys, link):
     server = lichess("abcd1234")
     assert run_lichess(root, server, "game", link) == 1
@@ -1020,3 +1023,38 @@ def test_the_help_lists_the_site(capsys, command):
 def test_an_unknown_site_is_one_line(root, chesscom, capsys):
     assert run(root, chesscom, args=["--site", "chess24"]) == 1
     assert capsys.readouterr().err == "site must be one of: chess.com, lichess.\n"
+
+
+@pytest.mark.parametrize("configured, option, link, advice", [
+    ("chess.com", (), "999", "gambit report --days N"),
+    ("lichess", (), "https://www.chess.com/game/live/999", "gambit report --site chess.com --days N"),
+    ("lichess", ("--site", "chess.com"), "999", "gambit report --site chess.com --days N"),
+    ("lichess", (), "zzzz9999", "gambit report --site lichess --days N"),
+])
+def test_the_advice_for_an_older_game_is_for_its_site(root, chesscom, lichess, capsys, configured, option, link, advice):
+    (root / "data" / "config.toml").write_text(f'username = "alice"\nsite = "{configured}"\n')
+    assert run_lichess(root, lichess(), "game", link, fetch=chesscom, site=option) == 1
+    assert advice in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("configured, args, hint", [
+    ("chess.com", (), "`gambit plan`"),
+    ("chess.com", ("--time-class", "blitz"), "`gambit plan --time-class blitz`"),
+    ("chess.com", ("--site", "lichess", "--time-class", "blitz"), "`gambit plan --site lichess --time-class blitz`"),
+    ("lichess", (), "`gambit plan --site lichess`"),
+    ("lichess", ("--site", "chess.com"), "`gambit plan --site chess.com`"),
+])
+def test_the_progress_page_names_the_plan_of_its_site(root, record, lichess, capsys, configured, args, hint):
+    (root / "data" / "config.toml").write_text(f'username = "alice"\nsite = "{configured}"\n')
+    fetch = FakeChessCom({(2026, 12): [record(time_class="blitz")]})
+    assert run_lichess(root, lichess("abcd1234"), "progress", *args, fetch=fetch, site=()) == 0
+    assert hint in capsys.readouterr().out
+
+
+def test_a_wait_for_lichess_is_announced(root, lichess, capsys, monkeypatch):
+    server, heard = lichess("abcd1234"), []
+    server.errors = [HTTPError("https://lichess.org", 429, "", {}, io.BytesIO())]
+    monkeypatch.setattr("gambit_ai.cli.sleep", lambda seconds: heard.append((seconds, capsys.readouterr().err)))
+    assert run_lichess(root, server) == 0
+    [(seconds, said)] = heard
+    assert seconds == 60 and "Lichess is busy. Trying again in 60 seconds..." in said

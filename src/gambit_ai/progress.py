@@ -77,6 +77,7 @@ def render_progress(
     username: str,
     time_class: str,
     now: datetime,
+    site_option: str = "",  # what `gambit plan` needs for the site of these games
 ) -> str:
     """Return what changed since each focus began, and in the newer half of the last `days` days."""
     kind = "" if time_class == "all" else f"{time_class} "
@@ -84,14 +85,20 @@ def render_progress(
     if not games:
         return "\n\n".join([*blocks, f"There are no {kind}games from the last {days} days."]) + "\n"
     return "\n\n".join([
-        *blocks, INTRO, "## What you worked on", *_worked_on(games, history, time_class, now), *_halves(games, days, now)
+        *blocks,
+        INTRO,
+        "## What you worked on",
+        *_worked_on(games, history, time_class, now, site_option),
+        *_halves(games, days, now),
     ]) + "\n"
 
 
-def _worked_on(games: list[GameFacts], history: Sequence[Chosen], time_class: str, now: datetime) -> list[str]:
+def _worked_on(
+    games: list[GameFacts], history: Sequence[Chosen], time_class: str, now: datetime, site_option: str
+) -> list[str]:
     focuses = recent_focuses(history)
     if not focuses:
-        option = "" if time_class == "all" else f" --time-class {time_class}"
+        option = site_option + ("" if time_class == "all" else f" --time-class {time_class}")
         games_of = "" if time_class == "all" else f" for {time_class} games"
         return [
             f"You have no focus{games_of} yet. `gambit plan{option}` gives you one thing to work on, and this page then "

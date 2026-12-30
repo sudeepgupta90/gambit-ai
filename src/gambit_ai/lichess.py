@@ -18,7 +18,6 @@ TIMEOUT_SECONDS = 60
 PAUSES = (60, 120)  # seconds to leave a busy server alone; Lichess asks for a full minute
 EARLIEST = 1356998400070  # the API takes no time before this
 MOST_IDS = 300  # in one request
-CLOCK_ERROR = 24 * 60 * 60 * 1000  # milliseconds; asking for the last day again is safe if this computer's clock is wrong
 BATCH = 100  # games saved at once, about four seconds of download
 
 UNFINISHED = {"created", "started"}
@@ -85,25 +84,23 @@ def _pgn(record: dict) -> str:
     """Return the moves with the clock times after them, if these say how long a move took."""
     moves = record["moves"].split()
     clocks = record.get("clocks", [])
+    # In a tournament a player can go berserk and give up the increment, which this answer does not say.
+    if "arenaTour" in record and record.get("clock", {}).get("increment"):
+        clocks = []
     words = []
     for ply, move in enumerate(moves):
         if ply % 2 == 0:
             words.append(f"{ply // 2 + 1}.")
         words.append(move)
-        side = record["players"]["black" if ply % 2 else "white"]
-        # Who went berserk in a tournament gets no increment, so the time control is wrong for them.
-        misleading = side.get("berserk") and record.get("clock", {}).get("increment")
         # The clocks only start running at the second move of each side.
-        if 2 <= ply < len(clocks) and not misleading:
+        if 2 <= ply < len(clocks):
             minutes, hundredths = divmod(clocks[ply], 6000)
             words.append(f"{{[%clk {minutes // 60}:{minutes % 60:02}:{hundredths / 100:05.2f}]}}")
     result = {"white": "1-0", "black": "0-1"}.get(record.get("winner"), "1/2-1/2")
     return " ".join([*words, result])
 
 
-def download(
-    store: Store, username: str, since: datetime, now: datetime, opener=urllib.request.urlopen, sleep=time.sleep
-) -> None:
+def download(store: Store, username: str, since: datetime, opener=urllib.request.urlopen, sleep=time.sleep) -> None:
     """Store the games that started since then and are not stored yet. Whatever stops it, the games so far are kept."""
 
     def games_of(sort: str, **period: int) -> Iterator[dict]:
@@ -112,11 +109,10 @@ def download(
         query = urlencode({**period, "sort": sort, "clocks": "true", "ongoing": "true"})
         return _records(f"{API}/user/{quote(username.lower(), safe='')}?{query}", None, opener, sleep)
 
-    first, today = (max(int(when.timestamp() * 1000), EARLIEST) for when in (since, now))
+    # This computer's clock can be wrong, so apart from `first` every time here is one that Lichess gave.
+    first = max(int(since.timestamp() * 1000), EARLIEST)
     span = store.lichess_span(username)
-    if span is None:
-        span = Span(today, today - CLOCK_ERROR)
-    else:
+    if span:
         if span.open:
             asked = span.open[:MOST_IDS]
             records = list(_records(f"{API}/export/_ids?clocks=true", ",".join(asked).encode(), opener, sleep))
@@ -124,18 +120,27 @@ def download(
             span = replace(span, open=tuple(id for id in span.open if id not in deleted))
             span = _keep(store, username, records, span)
         span = _keep(store, username, games_of("dateAsc", since=span.next), span, "next")
-    if first < span.start:
-        span = _keep(store, username, games_of("dateDesc", since=first, until=span.start), span, "start")
-        store.save_lichess(username, [], replace(span, start=first))
+    if span is None or first < span.start:
+        # Lichess leaves out games from the very moment of `until`.
+        until = {"until": span.start + 1} if span else {}
+        span = _keep(store, username, games_of("dateDesc", since=first, **until), span, "start")
+        if span:
+            store.save_lichess(username, [], replace(span, start=first))
 
 
-def _keep(store: Store, username: str, records: Iterable[dict], span: Span, edge: str | None = None) -> Span:
-    """Store the games in batches, also if the records break off, and move this edge of the span along with them."""
+def _keep(
+    store: Store, username: str, records: Iterable[dict], span: Span | None, edge: str | None = None
+) -> Span | None:
+    """Store the games in batches, also if the records break off, and move this edge of the span along with them.
+
+    Without a span, start one at the first record, if there is any.
+    """
     games = []
     try:
         for record in records:
             if game := parse_game(record, username):
                 games.append(game)
+            span = span or Span(record["createdAt"], record["createdAt"])
             still_open = [id for id in span.open if id != record["id"]]
             if record["status"] in UNFINISHED:
                 still_open.append(record["id"])
@@ -144,7 +149,8 @@ def _keep(store: Store, username: str, records: Iterable[dict], span: Span, edge
                 store.save_lichess(username, games, span)
                 games = []
     finally:
-        store.save_lichess(username, games, span)
+        if span:
+            store.save_lichess(username, games, span)
     return span
 
 

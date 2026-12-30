@@ -1,5 +1,7 @@
 import json
 import sqlite3
+import threading
+import time
 from dataclasses import asdict, replace
 
 import pytest
@@ -199,3 +201,51 @@ def test_the_span_of_lichess_games_is_remembered(store):
     assert store.lichess_span("alice") == Span(1, 3, ("a", "b"))
     store.save_lichess("Alice", [], Span(1, 3))
     assert store.lichess_span("alice") == Span(1, 3, ())
+
+
+@pytest.mark.parametrize("version", [0, 2])
+def test_two_runs_can_upgrade_a_database_at_once(tmp_path, game, version):
+    path = tmp_path / "gambit.db"
+    rival = sqlite3.connect(path, isolation_level=None)
+    rival.executescript(VERSION_2)
+    rival.execute("INSERT INTO games VALUES ('alice', ?, ?, 'rapid', ?)", (game.id, game.end_time, json.dumps(asdict(game))))
+    rival.execute(f"PRAGMA user_version = {version}")
+    problems, found = [], []
+
+    def open_too():
+        try:
+            with Store(path) as store:
+                found.extend([store.games("alice", 0), store.evals("g1", "sf19 12/16")])
+        except sqlite3.Error as error:
+            problems.append(error)
+
+    # The other run is in the middle of its upgrade, and then saves its first evaluation.
+    rival.execute("BEGIN IMMEDIATE")
+    slower = threading.Thread(target=open_too)
+    slower.start()
+    time.sleep(0.3)
+    rival.execute("ALTER TABLE games ADD COLUMN site TEXT NOT NULL DEFAULT 'chess.com'")
+    rival.execute("CREATE TABLE lichess_spans (username TEXT COLLATE NOCASE PRIMARY KEY, start INTEGER, next INTEGER, open TEXT)")
+    rival.execute("INSERT INTO evals VALUES ('g1', 'sf19 12/16', 0, 12, 30, 'e2e4', '', NULL, NULL)")
+    rival.execute("PRAGMA user_version = 3")
+    rival.execute("COMMIT")
+    slower.join()
+    rival.close()
+
+    assert problems == []
+    assert found == [[game], [PositionEval(0, 12, 30, "e2e4")]]
+
+
+def test_an_upgrade_that_fails_changes_nothing(tmp_path, monkeypatch):
+    path = tmp_path / "gambit.db"
+    old = sqlite3.connect(path)
+    old.executescript(VERSION_2)
+    old.execute("PRAGMA user_version = 1")
+    monkeypatch.setattr("gambit_ai.store.SCHEMA", "CREATE nonsense;")
+    with pytest.raises(sqlite3.Error):
+        Store(path)
+
+    tables = [name for (name,) in old.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+    columns = [name for _, name, *_ in old.execute("PRAGMA table_info(games)")]
+    old.close()
+    assert "evals" in tables and "site" not in columns

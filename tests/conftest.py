@@ -76,6 +76,7 @@ class FakeLichess:
         self.errors = []
         self.breaks = []  # (lines sent, error raised then), for the next answers
         self.requests = []
+        self.answers = []
 
     def __call__(self, request, timeout):
         self.requests.append(request)
@@ -94,15 +95,14 @@ class FakeLichess:
                 g
                 for g in self.games
                 if player in [side.get("user", {}).get("id") for side in g["players"].values()]
-                and since <= g["createdAt"] <= until
+                and since <= g["createdAt"] < until
                 and (g["status"] != "started" or query.get("ongoing") == "true")
             ]
             found.sort(key=lambda g: g["createdAt"], reverse=query.get("sort") != "dateAsc")
         lines = [json.dumps(g).encode() + b"\n" for g in found]
-        if self.breaks:
-            count, error = self.breaks.pop(0)
-            return Stream(lines[:count], error)
-        return Stream(lines)
+        count, error = self.breaks.pop(0) if self.breaks else (len(lines), None)
+        self.answers.append(Stream(lines[:count], error))
+        return self.answers[-1]
 
     @property
     def asked(self):

@@ -1,12 +1,15 @@
 """Settings from data/config.toml and the command line."""
 
 import tomllib
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 from pathlib import Path
 
 TIME_CLASSES = ("rapid", "blitz", "bullet", "daily", "all")
 SITES = ("chess.com", "lichess")
 MAX_DAYS = 36500  # a century; far more would overflow the date arithmetic
+DEFAULTS = {
+    "username": None, "days": 180, "time_class": "all", "workers": 4, "stockfish": None, "site": "chess.com"
+}
 
 
 class ConfigError(Exception):
@@ -21,6 +24,7 @@ class Settings:
     workers: int
     stockfish: Path | None
     site: str = "chess.com"
+    configured_site: str = "chess.com"  # the one a command without --site would use
 
     @property
     def site_name(self) -> str:
@@ -30,10 +34,8 @@ class Settings:
 def load_settings(root: Path, overrides: dict) -> Settings:
     """Defaults, then data/config.toml, then the overrides that are not None."""
     path = root / "data" / "config.toml"
-    values = {
-        "username": None, "days": 180, "time_class": "all", "workers": 4, "stockfish": None, "site": "chess.com"
-    }
-    values |= _read(path)
+    values = DEFAULTS | _read(path)
+    configured_site = values["site"]
     values |= {name: value for name, value in overrides.items() if value is not None}
 
     if not isinstance(values["username"], str) or not values["username"]:
@@ -51,7 +53,7 @@ def load_settings(root: Path, overrides: dict) -> Settings:
         if not isinstance(stockfish, str) or not stockfish:
             raise ConfigError(f"stockfish must be a path in quotes, in {path}.")
         values["stockfish"] = root / stockfish  # an absolute path stays as it is
-    return Settings(**values)
+    return Settings(**values, configured_site=configured_site)
 
 
 def _read(path: Path) -> dict:
@@ -62,7 +64,7 @@ def _read(path: Path) -> dict:
         return {}
     except (OSError, ValueError) as error:  # ValueError covers bad TOML and bad UTF-8
         raise ConfigError(f"Cannot read {path}: {error}") from error
-    unknown = values.keys() - {field.name for field in fields(Settings)}
+    unknown = values.keys() - DEFAULTS.keys()
     if unknown:
         raise ConfigError(f"Unknown setting in {path}: {', '.join(map(repr, sorted(unknown)))}")
     return values

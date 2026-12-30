@@ -33,7 +33,8 @@ def test_the_site(tmp_path):
     assert load_settings(tmp_path, {"username": "alice"}).site == "chess.com"
     write_config(tmp_path, 'username = "alice"\nsite = "lichess"\n')
     assert load_settings(tmp_path, {"site": None}).site == "lichess"
-    assert load_settings(tmp_path, {"site": "chess.com"}).site == "chess.com"
+    settings = load_settings(tmp_path, {"site": "chess.com"})
+    assert settings.site == "chess.com" and settings.configured_site == "lichess"
 
 
 def test_relative_stockfish_path_starts_at_the_root(tmp_path):
@@ -69,6 +70,7 @@ def test_absolute_stockfish_path_is_kept(tmp_path):
         ('site = "chess24"', {"username": "alice"}, "site"),
         ("site = [1]", {"username": "alice"}, "site"),
         ("", {"username": "alice", "site": "chess24"}, "site"),
+        ('configured_site = "lichess"', {"username": "alice"}, "configured_site"),
         ("dayz = 3", {"username": "alice"}, "dayz"),
     ],
 )
