@@ -1,0 +1,103 @@
+import sqlite3
+from dataclasses import replace
+
+import pytest
+
+from gambit_ai.chesscom import parse_game
+from gambit_ai.store import PositionEval, Store
+
+EVALS = [PositionEval(0, 12, 30, "e2e4"), PositionEval(1, 16, -25, None)]
+
+
+@pytest.fixture
+def game(make_record):
+    return parse_game(make_record(), "alice")
+
+
+@pytest.fixture
+def store(tmp_path):
+    with Store(tmp_path / "gambit.db") as store:
+        yield store
+
+
+def test_saving_a_month_twice_keeps_one_copy(store, game):
+    store.save_month("alice", 2026, 12, [game], final=False)
+    store.save_month("alice", 2026, 12, [game], final=False)
+
+    assert store.games("alice", 0) == [game]
+
+
+def test_games_filters_by_time_and_class(store, game):
+    old = replace(game, id="old", end_time=99, time_class="blitz")
+    edge = replace(game, id="edge", end_time=100, time_class="blitz")
+    rapid = replace(game, id="rapid", end_time=101, time_class="rapid")
+    store.save_month("alice", 2026, 12, [rapid, edge, old], final=False)
+
+    assert store.games("alice", 100) == [edge, rapid]
+    assert store.games("alice", 100, "blitz") == [edge]
+
+
+def test_usernames_ignore_case(store, game):
+    store.save_month("Alice", 2026, 11, [game], final=True)
+
+    assert store.games("alice", 0) == [game]
+    assert store.is_final("alice", 2026, 11)
+    assert store.is_final("ALICE", 2026, 11)
+
+
+def test_only_months_saved_as_final_are_final(store, game):
+    store.save_month("alice", 2026, 12, [game], final=False)
+
+    assert not store.is_final("alice", 2026, 12)
+    assert not store.is_final("alice", 2026, 11)
+
+
+def test_both_players_keep_their_own_view_of_a_game(store, make_record):
+    alice = parse_game(make_record(), "alice")
+    bob = parse_game(make_record(), "bob")
+    store.save_month("alice", 2026, 12, [alice], final=False)
+    store.save_month("bob", 2026, 12, [bob], final=False)
+
+    assert store.games("alice", 0) == [alice]
+    assert store.games("bob", 0) == [bob]
+
+
+def test_evals_round_trip(store):
+    store.save_evals("g1", "sf19 12/16", EVALS)
+
+    assert store.evals("g1", "sf19 12/16") == EVALS
+
+
+def test_other_settings_are_not_reused(store):
+    store.save_evals("g1", "sf19 12/16", EVALS)
+
+    assert store.evals("g1", "sf20 12/16") is None
+
+
+def test_saving_evals_replaces_the_old_ones(store):
+    store.save_evals("g1", "sf19 12/16", EVALS)
+    store.save_evals("g1", "sf20 12/16", EVALS[:1])
+
+    assert store.evals("g1", "sf19 12/16") is None
+    assert store.evals("g1", "sf20 12/16") == EVALS[:1]
+
+
+def test_failed_save_keeps_the_old_evals(store):
+    store.save_evals("g1", "sf19 12/16", EVALS)
+
+    with pytest.raises(sqlite3.IntegrityError):
+        store.save_evals("g1", "sf19 12/16", [EVALS[0], EVALS[0]])
+
+    assert store.evals("g1", "sf19 12/16") == EVALS
+
+
+def test_data_survives_reopening(tmp_path, game):
+    path = tmp_path / "data" / "gambit.db"
+    with Store(path) as store:
+        store.save_month("alice", 2026, 11, [game], final=True)
+        store.save_evals(game.id, "sf19 12/16", EVALS)
+
+    with Store(str(path)) as store:
+        assert store.games("alice", 0) == [game]
+        assert store.is_final("alice", 2026, 11)
+        assert store.evals(game.id, "sf19 12/16") == EVALS
