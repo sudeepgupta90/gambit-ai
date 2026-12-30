@@ -24,6 +24,7 @@ from gambit_ai.stockfish import EngineSetupError, find_stockfish, install_stockf
 from gambit_ai.store import Store
 
 FAILURES_SHOWN = 5
+ADDRESS = re.compile(r"(?:https?://)?(?:[\w-]+\.)*chess\.com(/.*)", re.IGNORECASE)
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
 
@@ -148,22 +149,18 @@ def _report(settings: Settings, tools: Tools) -> None:
 
 
 def _game(settings: Settings, tools: Tools, link: str | None, all_moves: bool) -> None:
-    number = None
-    if link is not None:
-        found = re.search(r"/(\d+)(?:[/?#]|$)|^(\d+)$", link)
-        if not found:
-            raise CommandError(f"{link} is not a Chess.com game link or number.")
-        number = found[1] or found[2]
+    number, kind = (None, None) if link is None else _parse_link(link)
     with Store(tools.root / "data" / "gambit.db") as store:
-        game = _find_game(store, settings.username, number) if number else None
+        game = _find_game(store, settings.username, number, kind) if number else None
         if game is None:
             since = tools.now - timedelta(days=settings.days)
             network_error = _download(store, settings.username, since, tools)
-            game = _find_game(store, settings.username, number)
+            game = _find_game(store, settings.username, number, kind)
             if network_error:
                 if game is None:
                     raise CommandError(str(network_error))
-                _say(f"{network_error}. This is the latest game already downloaded.")
+                if number is None:
+                    _say(f"{network_error}. This is the latest game already downloaded.")
         if game is None:
             if number is None:
                 raise CommandError(f"No games found for {settings.username} in the last {settings.days} days.")
@@ -181,12 +178,30 @@ def _game(settings: Settings, tools: Tools, link: str | None, all_moves: bool) -
     sys.stdout.write(render_game(facts[0], all_moves))
 
 
-def _find_game(store: Store, username: str, number: str | None) -> Game | None:
-    """Return the stored game with this number, or the latest one."""
+def _parse_link(link: str) -> tuple[str, str | None]:
+    """Return the number of the game, and "live" or "daily" if the link says which."""
+    text = link.strip()
+    if re.fullmatch(r"\d+", text):
+        return text, None
+    address = ADDRESS.fullmatch(text)
+    path = address[1].lower() if address else ""
+    number = re.search(r"(?:/(?:game|live|daily)/|[#?&]g=)(\d+)(?![^/?#&])", path)
+    if not number:
+        raise CommandError(f"{link} is not a Chess.com game link or number.")
+    kind = re.search(r"/(live|daily)\b", path)
+    return number[1], kind and kind[1]
+
+
+def _find_game(store: Store, username: str, number: str | None, kind: str | None) -> Game | None:
+    """Return the stored game with this number and, if given, of this kind; without a number, the latest one."""
     games = store.games(username, since=0)
     if number is None:
         return games[-1] if games else None
-    return next((game for game in games if game.id.rpartition("/")[2] == number), None)
+    for game in games:
+        _, game_kind, game_number = game.id.rsplit("/", 2)
+        if game_number == number and kind in (None, game_kind):
+            return game
+    return None
 
 
 def _facts(

@@ -4,7 +4,7 @@ import math
 from datetime import datetime
 
 from gambit_ai.facts import GameFacts, MoveFact
-from gambit_ai.lines import Leak, find_leaks
+from gambit_ai.lines import COSTLY, LINE_GAMES, LINE_PLIES, MIN_COSTLY, MIN_REACHED, Leak, find_leaks
 from gambit_ai.markdown import table
 from gambit_ai.patterns import MIN_OCCURRENCES, OPENING_GAMES, Chances, Context, OpeningRow, Pattern, Score, find_chances, find_patterns, pick_practice, summarise
 
@@ -67,6 +67,10 @@ CAUSE_HINTS = {
     "missed_material": "Something can be taken",
     "missed_tactic": "Material can be won in a few moves",
 }
+REPEATED_LINES = (
+    f"The longest line you repeated in each opening, up to move {LINE_PLIES // 2} and in at least {LINE_GAMES} games. "
+    "If several are that long, this is the one you played most:"
+)
 PHASES = {"opening": "Opening (to move 10)", "middlegame": "Middlegame", "endgame": "Endgame (few pieces left)"}
 
 
@@ -217,7 +221,7 @@ def _openings(openings: list[OpeningRow]) -> list[str]:
         rows.append(line(row, f"{row.name} ({row.colour})"))
         rows += [line(variation, f"- {variation.name}") for variation in row.variations]
     lines = [
-        f"- {row.name} ({row.colour}): {row.line.moves} ({_games(row.line.games)}, score {row.line.score:.0%})"
+        f"- {row.name} ({row.colour}): {row.line.label} ({_games(row.line.games)}, score {_percent(row.line)})"
         for row in openings
         if row.line
     ]
@@ -226,7 +230,7 @@ def _openings(openings: list[OpeningRow]) -> list[str]:
         "Openings and variations you reached at least 10 times. If your win chance at move 13 is good but your "
         "score is not, the opening is not the problem.",
         table(["Opening", "Games", "Score", "Win chance at move 13", "Mistakes up to move 12"], rows),
-        *(["The line you play most in each:", "\n".join(lines)] if lines else []),
+        *([REPEATED_LINES, "\n".join(lines)] if lines else []),
     ]
 
 
@@ -235,13 +239,15 @@ def _leaks(leaks: list[Leak]) -> list[str]:
         return []
     rows = [
         f"| [{leak.moves or 'Start'}]({_board(leak.fen, leak.white)}) | {_games(leak.reached)} "
-        f"| {leak.played} ({_times(leak.played_count)}) | **{leak.better}** | {leak.average_loss:.0f} |"
+        f"| {leak.played} ({_games(leak.costly)}) | **{leak.better}** | {leak.average_loss:.0f} |"
         for leak in leaks
     ]
     return [
-        "### Opening mistakes you repeat",
-        "Positions you reached in 3 or more games and got wrong at least twice. Each has one move to remember.",
-        table(["Position after", "Reached in", "You played", "Play instead", "Win-chance points lost"], rows),
+        "### Opening moves to change",
+        f"Positions you reached in {MIN_REACHED} or more games, where the same move cost you {COSTLY} or more points of "
+        f"win chance in at least {MIN_COSTLY} games. The games and points beside each move count only those games. "
+        "The move to play instead was the computer's choice in most of the games that reached the position.",
+        table(["Position after", "Reached in", "Costly move", "Play instead", "Win-chance points lost, on average"], rows),
     ]
 
 

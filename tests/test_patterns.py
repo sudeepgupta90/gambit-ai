@@ -256,6 +256,16 @@ def test_variations_need_ten_games_too():
     assert [(v.name, v.score.games) for v in row.variations] == [("Advance Variation", 12)]
 
 
+def test_the_repeated_line_is_worked_out_for_openings_but_not_for_variations():
+    first = fact(ply=0, played="e4", fen="rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1")
+    opening = Opening("Caro-Kann Defense", "Advance Variation", 5)
+    games = [facts(first, opening=opening, player_result="win" if n else "resigned") for n in range(10)]
+    [row] = summarise(games).openings
+    assert (row.line.label, row.line.games, row.line.score) == ("1. e4", 10, 0.9)
+    assert row.line.margin == row.score.margin
+    assert row.variations[0].line is None
+
+
 def test_openings_are_split_by_colour_and_most_played_first():
     rows = summarise([facts()] * 10 + [facts(player_is_white=False)] * 11).openings
     assert [(r.colour, r.score.games) for r in rows] == [("Black", 11), ("White", 10)]

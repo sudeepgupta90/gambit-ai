@@ -8,10 +8,10 @@ import chess
 from gambit_ai.scoring import PIECE_VALUES, is_pawn_break, win_chance
 from gambit_ai.store import PositionEval
 
-MATERIAL = 2  # pawns' worth that counts as winning or losing material
+MATERIAL = 2  # pawns' worth: ignores single pawns, but counts losing a rook for a minor piece
 ONLY_MOVE_MARGIN = 10  # points of win chance by which the best move must beat the next one
 PLAYABLE = 35  # win chance below which a chance no longer matters
-PIECE = 3
+PIECE = 3  # a knight or bishop, the least that is more than a pawn
 LONG_MATE = "mate in 4 or more"
 
 # The square and value of what the opponent has just captured, or None.

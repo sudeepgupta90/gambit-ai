@@ -269,23 +269,25 @@ def test_report_says_how_many_mistakes_have_no_named_cause():
     assert "9 came down to a pawn or two, and 6 were about something other than material" in text
 
 
-def test_the_most_played_line_of_each_opening():
+def test_the_longest_repeated_line_of_each_opening():
     moves = [fact(ply=0, move_number=1, played="e4", phase="opening")]
-    replies = [fact(ply=1, move_number=1, played="e5", phase="opening")]
+    replies = [fact(ply=1, move_number=1, played="e5", phase="opening", fen="8/8/8/8/8/8/8/8 b - - 0 1")]
     text = report(*[facts(*moves, opponent=replies)] * 9, facts(*moves, opponent=replies, player_result="resigned"))
-    assert "- Italian Game (White): 1. e4 e5 (10 games, score 90%)" in text
+    assert "- Italian Game (White): 1. e4 e5 (10 games, score 90% ±21)" in text
+    assert "The longest line you repeated in each opening, up to move 8" in text
 
 
-def test_repeated_opening_mistakes():
+def test_opening_moves_to_change():
     def slip(number, loss=8.0):
         slipped = fact(game=game(number), ply=0, move_number=1, played="a4", best="e4", loss=loss, phase="opening",
                        fen="rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1")
         return facts(slipped, number=number)
 
     text = report(slip(1), slip(2), slip(3, loss=0.0))
-    assert "### Opening mistakes you repeat" in text
+    assert "### Opening moves to change" in text
+    assert "cost you 5 or more points of win chance in at least 2 games" in text
     assert (
         "| [Start](https://lichess.org/editor/rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR_w_KQkq_-_0_1?color=white) "
-        "| 3 games | a4 (2 times) | **e4** | 8 |"
+        "| 3 games | a4 (2 games) | **e4** | 8 |"
     ) in text
-    assert "you repeat" not in report(slip(1), slip(2, loss=0.0), slip(3, loss=0.0))
+    assert "moves to change" not in report(slip(1), slip(2, loss=0.0), slip(3, loss=0.0))

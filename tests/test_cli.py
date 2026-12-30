@@ -452,7 +452,11 @@ def run_game(root, fetch, *args, engines=None):
     return main(["game", *args], root=root, fetch=fetch, engine_factory=engines or FakeEngines(), now=NOW)
 
 
-@pytest.mark.parametrize("link", ["https://www.chess.com/game/live/2", "https://www.chess.com/game/live/2?move=5", "2"])
+@pytest.mark.parametrize("link", [
+    "https://www.chess.com/game/live/2", "https://www.chess.com/game/live/2?move=5", "2",
+    " 2 ", "https://www.chess.com/game/live/2&x=1", "https://www.chess.com/live#g=2", "https://www.chess.com/live/game/2",
+    "https://www.chess.com/analysis/game/live/2/review", "https://www.chess.com/game/2", "chess.com/game/live/2/",
+])
 def test_one_game_by_link_or_number(root, record, capsys, link):
     fetch = FakeChessCom({(2026, 12): [record(1), record(2), record(22)]})
 
@@ -501,3 +505,79 @@ def test_no_games_at_all(root, capsys):
     assert run_game(root, FakeChessCom()) == 1
 
     assert "No games found for alice in the last 180 days" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("link", [
+    "https://lichess.org/game/live/1", "https://notchess.com/game/live/1", "https://chess.com.example.org/game/live/1",
+    "https://example.org/?u=https://www.chess.com/game/live/1", "https://www.chess.com/member/1a", "1 1",
+])
+def test_other_addresses_are_rejected(root, chesscom, capsys, link):
+    run(root, chesscom)
+    capsys.readouterr()
+
+    assert run_game(root, chesscom, link) == 1
+
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert output.err == f"{link} is not a Chess.com game link or number.\n"
+
+
+@pytest.mark.parametrize("kind", ["live", "daily"])
+def test_a_link_does_not_open_a_game_of_the_other_kind(root, record, capsys, kind):
+    games = {name: record(1) | {"url": f"https://www.chess.com/game/{name}/1"} for name in ("live", "daily")}
+    other = "daily" if kind == "live" else "live"
+    link = f"https://www.chess.com/game/{kind}/1"
+
+    assert run_game(root, FakeChessCom({(2026, 12): [games[other]]}), link) == 1
+    assert "Game 1 is not among" in capsys.readouterr().err
+
+    assert run_game(root, FakeChessCom({(2026, 12): [games[other], games[kind]]}), link) == 0
+    assert f"/{kind}/1\n" in capsys.readouterr().out
+
+
+def test_a_game_of_an_earlier_month_is_found(root, record, capsys):
+    fetch = FakeChessCom({(2026, 9): [record(1, NOW - timedelta(days=100))], (2026, 12): [record(2)]})
+
+    assert run_game(root, fetch, "1") == 0
+
+    assert "/live/1\n" in capsys.readouterr().out
+
+
+def test_a_game_that_cannot_be_analysed(root, chesscom, capsys):
+    def fail(board):
+        raise chess.engine.EngineError("crashed")
+
+    assert run_game(root, chesscom, engines=FakeEngines(on_evaluate=fail)) == 1
+
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert output.err.splitlines()[-1] == "Could not analyse https://www.chess.com/game/live/1: crashed"
+
+
+@pytest.mark.parametrize("args", [(), ("1",)])
+def test_a_game_that_is_not_stored_while_offline(root, capsys, args):
+    assert run_game(root, FakeChessCom(errors={None: NetworkError("offline")}), *args) == 1
+
+    assert capsys.readouterr().err.splitlines()[-1] == "offline"
+
+
+def test_the_latest_stored_game_is_shown_while_offline(root, chesscom, capsys):
+    run(root, chesscom)
+    capsys.readouterr()
+    chesscom.errors = {None: NetworkError("offline")}
+
+    assert run_game(root, chesscom) == 0
+
+    output = capsys.readouterr()
+    assert "/live/1\n" in output.out
+    assert "offline. This is the latest game already downloaded." in output.err
+
+
+def test_a_game_asked_for_is_not_called_the_latest_after_a_failure(root, record, capsys):
+    fetch = FakeChessCom({(2026, 11): [record(1, NOW - timedelta(days=35))]}, {(2026, 12): NetworkError("offline")})
+
+    assert run_game(root, fetch, "1") == 0
+
+    output = capsys.readouterr()
+    assert "/live/1\n" in output.out
+    assert "latest" not in output.err

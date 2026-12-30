@@ -4,8 +4,8 @@ import math
 
 import chess
 
-MAX_CP = 1000
-MISTAKE = 10  # points of win chance lost
+MAX_CP = 1000  # beyond 10 pawns, more makes no difference
+MISTAKE = 10  # points of win chance lost, about 1.1 pawns from an equal position
 ENDGAME_PIECES = 6
 LAST_OPENING_MOVE = 10
 PIECE_VALUES = {chess.PAWN: 1, chess.KNIGHT: 3, chess.BISHOP: 3, chess.ROOK: 5, chess.QUEEN: 9, chess.KING: 0}

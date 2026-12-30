@@ -2,13 +2,15 @@
 
 from gambit_ai.facts import GameFacts, MoveFact
 from gambit_ai.markdown import table
-from gambit_ai.patterns import TITLES, own_moves, quality
+from gambit_ai.patterns import EARLY_RESIGNATION, TITLES, own_moves, quality
 from gambit_ai.scoring import MISTAKE
 
 INACCURACY = 5
 BLUNDER = 20
 DECISIVE = 3
 RESULTS = {1: "won", 0.5: "drew", 0: "lost"}
+ENDINGS = {"resigned": "you resigned", "timeout": "you lost on time", "abandoned": "you left the game"}
+NO_MISTAKES = f"made no mistakes that cost {MISTAKE} points of win chance or more."
 PHASES = {"opening": "Opening", "middlegame": "Middlegame", "endgame": "Endgame"}
 
 
@@ -21,7 +23,7 @@ def render_game(facts: GameFacts, all_moves: bool) -> str:
         f"# You ({game.player_rating}) against an opponent rated {game.opponent_rating}",
         f"You had {colour} and {RESULTS[game.score]}. {opening}.\n{game.id}",
         "## What decided it",
-        _decided(facts.moves),
+        *_decided(facts),
     ]
     if all_moves:
         shown = sorted(facts.moves + facts.opponent_moves, key=lambda m: m.ply)
@@ -55,16 +57,53 @@ def label(move: MoveFact) -> str:
     return "inaccuracy" if move.loss >= INACCURACY else "good"
 
 
-def _decided(moves: list[MoveFact]) -> str:
-    mistakes = [m for m in moves if m.loss >= MISTAKE]
-    if not mistakes:
-        return f"You made no mistakes that cost {MISTAKE} points of win chance or more."
-    costliest = sorted(mistakes, key=lambda m: m.loss, reverse=True)[:DECISIVE]
+def _decided(facts: GameFacts) -> list[str]:
+    """Return the mistakes of the side that did not win, after saying so if its position was still playable."""
+    won = facts.game.score == 1
+    mine, theirs = _costliest(facts.moves), _costliest(facts.opponent_moves)
+    blocks = []
+    if won and 100 - facts.final_win_chance >= EARLY_RESIGNATION:
+        blocks.append(
+            "Your opponent's position was not lost yet: the game ended with their win chance at "
+            f"{100 - facts.final_win_chance:.0f}%."
+        )
+    if facts.game.score == 0 and facts.final_win_chance >= EARLY_RESIGNATION:
+        ending = ENDINGS.get(facts.game.player_result, "the game ended")
+        blocks.append(
+            f"Your position was not lost yet: {ending} with your win chance at {facts.final_win_chance:.0f}%."
+        )
+    if not mine and not theirs:
+        return [*blocks, f"Neither of you made a mistake that cost {MISTAKE} points of win chance or more."]
+    if won and theirs:
+        blocks += [f"Your opponent's costliest {_mistakes(theirs)}:", _list(theirs, "their win chance")]
+    elif won:
+        blocks.append(f"Your opponent {NO_MISTAKES}")
+    if mine:
+        heading = f"Your costliest {_mistakes(mine)}:"
+        if won:
+            heading = "You also slipped here:" if theirs else "You slipped here:"
+        blocks += [heading, _list(mine, "win chance")]
+    else:
+        blocks.append(f"You {NO_MISTAKES}")
+    return blocks
+
+
+def _costliest(moves: list[MoveFact]) -> list[MoveFact]:
+    """Return the costliest mistakes in playing order."""
+    mistakes = sorted((m for m in moves if m.loss >= MISTAKE), key=lambda m: m.loss, reverse=True)
+    return sorted(mistakes[:DECISIVE], key=lambda m: m.ply)
+
+
+def _mistakes(moves: list[MoveFact]) -> str:
+    return "mistake" if len(moves) == 1 else "mistakes"
+
+
+def _list(mistakes: list[MoveFact], measure: str) -> str:
     lines = []
-    for move in sorted(costliest, key=lambda m: m.ply):
+    for move in mistakes:
         why = _why(move)
         lines.append(
-            f"- **{_name(move)}**: win chance {_change(move)}. Better was {move.best}." + (f" {why}." if why else "")
+            f"- **{_name(move)}**: {measure} {_change(move)}. Better was {move.best}." + (f" {why}." if why else "")
         )
     return "\n".join(lines)
 
@@ -76,7 +115,7 @@ def _row(move: MoveFact) -> str:
 
 
 def _name(move: MoveFact) -> str:
-    return f"{move.move_number}{'.' if move.ply % 2 == 0 else '...'} {move.played}"
+    return f"{move.move_number}{'.' if ' w ' in move.fen else '...'} {move.played}"
 
 
 def _change(move: MoveFact) -> str:

@@ -28,8 +28,9 @@ what to work on:
   often your opponents make the same mistakes, so you can see what is really a weakness.
 - **Positions to try**: wins you missed in your own games, with a hint and a link to the board.
 - **Tactics**: how many chances you found, from hanging pieces and forks to forced mates.
-- **Openings**: how each one scores, whether the trouble starts in the opening or after it, the line you play most, and
-  the opening mistakes you keep repeating, with the move to play instead.
+- **Openings**: how each one scores, whether the trouble starts in the opening or after it, the longest line you
+  repeated in five or more games, and opening moves to change: the same move costing you 5 or more points of win chance
+  in at least two games, with the move to play instead.
 - **Your games in numbers**: results by colour, and accuracy in the opening, middlegame and endgame.
 
 It cannot explain every mistake. The report says how many it could not name.
@@ -73,7 +74,8 @@ To look at one game, give its Chess.com link, or nothing for your latest game:
 .venv/bin/gambit game https://www.chess.com/game/live/123456789
 ```
 
-It shows what decided the game, a label for each move worth a look (inaccuracy, mistake or blunder), and how both players
+It shows what decided the game (your opponent's costliest mistakes if you won, yours if you did not, and whether you lost
+a position you could still play), a label for each move worth a look (inaccuracy, mistake or blunder), and how both players
 did in each phase. Add `--all-moves` for every move.
 
 The first run of the report analyses about 15 games a minute on a four-core laptop, so 180 days can take half an hour if you play a

@@ -2,21 +2,21 @@
 
 import math
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import groupby
 from statistics import mean
 
 from gambit_ai.facts import GameFacts, MoveFact
-from gambit_ai.lines import Line, common_line
+from gambit_ai.lines import common_line
 from gambit_ai.scoring import MISTAKE, accuracy
 from gambit_ai.tactics import Cause
 
 FOUND = 5  # a chance counts as found when the move loses less than this
-MIN_OCCURRENCES = 5
+MIN_OCCURRENCES = 5  # keeps one or two bad games from looking like a habit
 EXAMPLES = 3
-WINNING = 80
-EARLY_RESIGNATION = 35
-OPENING_GAMES = 10
+WINNING = 80  # about 3.8 pawns ahead
+EARLY_RESIGNATION = 35  # about 1.7 pawns behind, still playable
+OPENING_GAMES = 10  # a compromise: luck alone can move a score over 10 games by about 31 points
 OPENING_MOVES = 12  # moves that show how the opening itself went
 PRACTICE = 5
 MISSED_WINS = ("missed_mate", "missed_material", "missed_tactic")
@@ -86,7 +86,7 @@ class OpeningRow:
     mistakes: int  # up to move 12
     moves: int
     variations: list["OpeningRow"]
-    line: Line | None  # the one played most
+    line: Score | None  # the longest one repeated, for whole openings only; the label is its moves
 
 
 @dataclass(frozen=True)
@@ -274,9 +274,9 @@ def _openings(games: list[GameFacts]) -> list[OpeningRow]:
         for facts in played:
             if facts.opening.variation:
                 variations[facts.opening.variation].append(facts)
-        rows += _opening_rows(
-            colour, {family: played}, _opening_rows(colour, variations, [])
-        )
+        family_rows = _opening_rows(colour, {family: played}, _opening_rows(colour, variations, []))
+        repeated = common_line(played) if family_rows else None
+        rows += [replace(row, line=_score(*repeated) if repeated else None) for row in family_rows]
     return sorted(rows, key=lambda row: (-row.score.games, row.colour, row.name))
 
 
@@ -299,7 +299,7 @@ def _opening_rows(
                 sum(m.loss >= MISTAKE for m in early),
                 len(early),
                 variations,
-                common_line(played),
+                None,
             )
         )
     return sorted(rows, key=lambda row: (-row.score.games, row.name))
