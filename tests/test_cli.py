@@ -744,9 +744,37 @@ def test_the_progress_follows_the_plan(root, record, capsys, focuses):
     assert run_progress(root, fetch, "--days", "30") == 0
 
     out = capsys.readouterr().out
-    assert "first chosen on 31 Oct 2026" in out
+    first = (NOW - timedelta(days=60)).astimezone().date()
+    assert f"first chosen on {first.day} {first:%b %Y}" in out
     assert "| The 180 days before | 1 |" in out and "| Since then | 1 |" in out  # although --days is 30
     assert "## The last 15 days against the 15 days before" in out and "There is 1 game in the last 15 days" in out
+
+
+def test_the_progress_remembers_earlier_focuses(root, chesscom, capsys, focuses):
+    run_plan(root, chesscom, now=NOW - timedelta(days=20))
+    focuses[0] = Focus("wins")
+    run_plan(root, chesscom, now=NOW - timedelta(days=5))
+    capsys.readouterr()
+
+    assert run_progress(root, chesscom) == 0
+
+    out = capsys.readouterr().out
+    assert out.index("Your latest focus") < out.index("An earlier focus")
+
+
+def test_an_unreadable_week_is_kept_and_mentioned(root, chesscom, capsys, focuses):
+    run_plan(root, chesscom)
+    [stored] = (root / "data" / "plans").glob("*.json")
+    stored.write_text("{")
+    capsys.readouterr()
+
+    assert run_progress(root, chesscom) == 0
+    assert f"Your earlier plans could not be read from {stored.name}" in capsys.readouterr().out
+
+    assert run_plan(root, chesscom) == 0
+    [kept] = (root / "data" / "plans").glob("*unreadable*")
+    assert kept.read_text() == "{"
+    assert str(kept) in capsys.readouterr().err
 
 
 def test_the_progress_leaves_the_plan_alone(root, chesscom, focuses):

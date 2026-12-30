@@ -20,11 +20,12 @@ BEFORE = 180  # days before a focus, to compare with
 FOCUSES = 3
 # How rarely luck may move a number as far in one direction before the change is called real.
 LUCK = 0.005  # 1 in 100 for both directions; 12 weekly looks at one focus then raise a false alarm in under 5%
-LUCK_OF_MANY = 0.0025  # ten numbers are compared at once: 10 x 2 x 0.0025 is 5%
+LUCK_OF_MANY = 0.00125  # ten numbers are compared at once; 12 weekly looks then raise a false alarm in about 4%
 
 SHRINKING, GROWING = "shrinking", "growing"
 BETTER, WORSE = "better", "worse"
-NO_CHANGE, TOO_EARLY = "no clear change yet", "too early to tell"
+NO_CHANGE, TOO_EARLY, TOO_RARE = "no clear change yet", "too early to tell", "cannot be judged"
+NO_CLAIM = {NO_CHANGE, TOO_EARLY, TOO_RARE}
 WINS = "wins"  # winning positions that were not won; the other keys are kinds of mistake
 
 INTRO = (
@@ -83,14 +84,19 @@ def render_progress(
     if not games:
         return "\n\n".join([*blocks, f"There are no {kind}games from the last {days} days."]) + "\n"
     return "\n\n".join([
-        *blocks, INTRO, "## What you worked on", *_worked_on(games, history, now), *_halves(games, days, now)
+        *blocks, INTRO, "## What you worked on", *_worked_on(games, history, time_class, now), *_halves(games, days, now)
     ]) + "\n"
 
 
-def _worked_on(games: list[GameFacts], history: Sequence[Chosen], now: datetime) -> list[str]:
+def _worked_on(games: list[GameFacts], history: Sequence[Chosen], time_class: str, now: datetime) -> list[str]:
     focuses = recent_focuses(history)
     if not focuses:
-        return ["You have no focus yet. `gambit plan` gives you one thing to work on, and this page then follows it."]
+        option = "" if time_class == "all" else f" --time-class {time_class}"
+        games_of = "" if time_class == "all" else f" for {time_class} games"
+        return [
+            f"You have no focus{games_of} yet. `gambit plan{option}` gives you one thing to work on, and this page then "
+            "follows it."
+        ]
     pace = _games_a_week(games, now)
     blocks = []
     for number, chosen in enumerate(focuses):
@@ -124,7 +130,9 @@ def judge(key: str, before: list[GameFacts], since: list[GameFacts], luck: float
     """Say whether this kind of mistake, or the wins given away, became rarer or more common."""
     old, new = _tallies(key, before), _tallies(key, since)
     needed = games_needed(old, luck)
-    if needed is None or len(since) < needed:
+    if needed is None:
+        return Verdict(TOO_RARE)
+    if len(since) < needed:
         return Verdict(TOO_EARLY, needed)
     direction = moved(old, new, luck)
     doubt = _doubt(key, before, since, direction) if direction else ""
@@ -197,7 +205,7 @@ def _explain(verdict: Verdict, played: int, pace: float) -> str:
             f"**No clear change yet.** {verdict.doubt or 'Luck alone could explain the difference.'} This does not mean "
             "that your practice did not work: a small change needs many more games to show."
         )
-    if verdict.needed is None:
+    if verdict.answer == TOO_RARE:
         return (
             "**This cannot be judged.** It happened too rarely, or in too few games, before you started. Even "
             f"{MOST_GAMES} more games would probably not tell a drop by half from luck."
@@ -251,14 +259,14 @@ def _halves(games: list[GameFacts], days: int, now: datetime) -> list[str]:
     for key, title in TITLES.items():
         numbers = [_per_100(_tallies(key, games, opponent)) for opponent in (False, True) for games in (before, since)]
         changes.append((title, numbers, judge(key, before, since, LUCK_OF_MANY).answer))
-    real = [(title, answer) for title, _, answer in changes if answer not in (NO_CHANGE, TOO_EARLY)]
+    real = [(title, answer) for title, _, answer in changes if answer not in NO_CLAIM]
     if real:
         named = ", ".join(f"{title[0].lower()}{title[1:]} ({answer})" for title, answer in real)
         summary = f"Changes that luck alone would hardly ever explain: {named}."
-    elif all(answer == TOO_EARLY for _, _, answer in changes):
+    elif all(answer in (TOO_EARLY, TOO_RARE) for _, _, answer in changes):
         summary = "With this few games, it is too early to tell."
     else:
-        summary = "None of these numbers changed by more than luck could explain."
+        summary = "No change is clear enough to call real."
     headings = [
         "", f"Before ({count_games(len(before))})", f"Now ({count_games(len(since))})", "Opponents before",
         "Opponents now", "Change",
@@ -270,7 +278,8 @@ def _halves(games: list[GameFacts], days: int, now: datetime) -> list[str]:
     return [
         heading,
         "Score is the share of the points. The kinds of mistake are counted per 100 moves. “Too early to tell” means "
-        "that there are too few games to notice even a drop by half.",
+        "that there are too few newer games to notice even a drop by half. “Cannot be judged” means that it happened too "
+        "rarely in the older games. A longer `--days` can help.",
         table(headings, rows),
         summary,
     ]

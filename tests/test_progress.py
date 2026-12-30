@@ -243,14 +243,14 @@ def test_the_halves_are_compared():
     heading = ["", "Before (100 games)", "Now (100 games)", "Opponents before", "Opponents now", "Change"]
     assert [cell.strip() for cell in text.splitlines()[4].strip("|").split("|")] == heading
     assert row(text, "Allowed a tactic") == ["Allowed a tactic", "10.00", "0.00", "0.00", "0.00", "**shrinking**"]
-    assert row(text, "Left material hanging")[-1] == "too early to tell"
+    assert row(text, "Left material hanging")[-1] == "cannot be judged"
     assert row(text, "Score") == ["Score", "100%", "100%", "0%", "0%", "no clear change yet"]
     assert "luck alone would hardly ever explain: accuracy (better), allowed a tactic (shrinking)." in text
 
 
 def test_halves_that_differ_by_luck():
     text = compared(shown(STEADY))
-    assert "None of these numbers changed by more than luck could explain." in text and "**" not in text
+    assert "No change is clear enough to call real." in text and "**" not in text
 
 
 def test_score_and_accuracy_get_better_or_worse():
@@ -294,7 +294,7 @@ def test_the_score_needs_thirty_games_in_both_halves(before, since):
 def test_a_few_games_prove_nothing():
     losses = [played(80 - n, number=n, player_result="resigned") for n in range(20)]
     text = compared(shown(spread(20, 170, 100) + losses))
-    assert text.count("too early to tell |") == 10
+    assert (text.count("too early to tell |"), text.count("cannot be judged |")) == (2, 8)
     assert "With this few games, it is too early to tell." in text
 
 
@@ -329,3 +329,21 @@ def test_plain_words():
 @pytest.mark.parametrize("zone", [timezone(timedelta(hours=14)), timezone(timedelta(hours=-11))])
 def test_the_result_does_not_depend_on_the_zone_of_now(zone):
     assert shown(HALVES, chosen(TACTIC, 90), now=NOW.astimezone(zone)) == shown(HALVES, chosen(TACTIC, 90))
+
+
+def test_a_large_change_that_is_too_early_to_call_is_not_blamed_on_luck():
+    games = spread(170, 179, 91, "hanging", every=3) + spread(20, 89, 1, *["hanging"] * 2)
+    text = compared(shown(games))
+    assert row(text, "Left material hanging")[-1] == "too early to tell"
+    assert "luck could explain" not in text
+
+
+def test_a_mistake_that_is_too_rare_is_not_called_too_early():
+    text = compared(shown(spread(100, 179, 91, "allowed_tactic") + spread(100, 89, 1, "allowed_tactic")))
+    assert row(text, "Left material hanging")[-1] == "cannot be judged"
+    assert "A longer `--days` can help." in text
+
+
+def test_a_time_class_without_a_plan_is_named():
+    text = shown(STEADY, time_class="rapid")
+    assert "You have no focus for rapid games yet. `gambit plan --time-class rapid` gives you" in text

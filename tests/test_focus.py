@@ -16,7 +16,7 @@ HANGING = Focus("mistake", "hanging")
 CHANGE = Change(FEN, "a4", "Nf3", "1. e4 e5")
 OPENING = Focus("opening", change=CHANGE)
 LESSON = Learn("Black", "Caro-Kann Defense", "Advance Variation")
-WEEK = Week(HANGING, START, 1)
+WEEK = Week(HANGING, START, 1, history=(Chosen(HANGING, START),))
 
 
 def choose(games):
@@ -136,9 +136,7 @@ def test_a_good_file_is_read(tmp_path, change):
 
 
 @pytest.mark.parametrize("change", [
-    {"version": 1}, {"version": 4}, {"version": None}, {"history": None}, {"history": [5]},
-    {"history": [{"focus": {"kind": "sleep"}, "started": "2026-12-31"}]},
-    {"history": [{"focus": {"kind": "wins"}, "started": "soon"}]}, {"history": [{"focus": {"kind": "wins"}}]}, {"started": "soon"}, {"started": None}, {"started": 20261231},
+    {"version": 1}, {"version": 4}, {"version": None}, {"started": "soon"}, {"started": None}, {"started": 20261231},
     {"number": 0}, {"number": "1"}, {"number": True}, {"focus": None}, {"focus": "hanging"}, {"focus": {}},
     {"focus": {"kind": "mistake"}}, {"focus": {"kind": "mistake", "cause": "gone"}},
     {"focus": {"kind": "mistake", "cause": ["hanging"]}}, {"focus": {"kind": "wins", "cause": "gone"}},
@@ -155,6 +153,24 @@ def test_a_file_that_makes_no_sense_is_ignored(tmp_path, change):
     path = tmp_path / "alice.json"
     path.write_text(json.dumps(GOOD | change))
     assert load_week(path) is None
+
+
+@pytest.mark.parametrize("bad", [
+    5, None, {}, {"focus": {"kind": "sleep"}, "started": "2026-12-24"}, {"focus": {"kind": "wins"}, "started": "soon"},
+    {"focus": {"kind": "mistake", "cause": "gone"}, "started": "2026-12-24"}, {"focus": {"kind": "wins"}},
+])
+def test_an_unknown_entry_does_not_cost_the_history(tmp_path, bad):
+    path = tmp_path / "alice.json"
+    earlier = {"focus": {"kind": "wins"}, "started": "2026-12-17"}
+    path.write_text(json.dumps(GOOD | {"history": [earlier, bad, *GOOD["history"]]}))
+    assert load_week(path).history == (Chosen(Focus("wins"), date(2026, 12, 17)), Chosen(HANGING, START))
+
+
+@pytest.mark.parametrize("history", [None, 5, [], [5]])
+def test_without_any_history_the_running_week_is_the_history(tmp_path, history):
+    path = tmp_path / "alice.json"
+    path.write_text(json.dumps(GOOD | {"history": history}))
+    assert load_week(path).history == (Chosen(HANGING, START),)
 
 
 @pytest.mark.parametrize("content", [b"", b"{", b"[]", b"null", b"\xff\xfe", b"[" * 100_000])

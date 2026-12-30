@@ -171,17 +171,24 @@ def _plan(settings: Settings, tools: Tools, new: bool) -> None:
     stored = _week_file(settings, tools)
     week = this_week(found, load_week(stored), today, new)
     if week.focus:  # otherwise keep the stored one, which knows the positions already shown
+        if stored.exists() and not load_week(stored):
+            kept = stored.with_name(f"{stored.stem}-unreadable-{tools.now:%Y%m%d-%H%M%S}.txt")
+            stored.replace(kept)
+            _say(f"Your earlier plans could not be read. The file is kept as {kept}")
         save_week(stored, week)
     text = render_plan(found, week, settings.days, notices, settings.username, settings.time_class)
     _publish(text, stored.with_name(f"{today}-{stored.stem}.md"), "Plan")
 
 
 def _show_progress(settings: Settings, tools: Tools) -> None:
-    week, today = load_week(_week_file(settings, tools)), _today(tools)
+    stored = _week_file(settings, tools)
+    week, today = load_week(stored), _today(tools)
     history = week.history if week else ()
     since = datetime.combine(first_day(history, settings.days, today), time())
     # The focuses are compared with games from before them, which can be older than --days.
     facts, notices = _recent_facts(settings, tools, "progress report", since.astimezone(timezone.utc))
+    if stored.exists() and not week:
+        notices.append(f"Your earlier plans could not be read from {stored.name}, so they are not in this progress report.")
     text = render_progress(
         facts, history, settings.days, notices, settings.username, settings.time_class, tools.now
     )

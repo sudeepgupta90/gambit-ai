@@ -99,11 +99,14 @@ def change_from(leak: Leak) -> Change:
     return Change(leak.fen, leak.played, leak.better, leak.moves)
 
 
+SENSELESS = (ValueError, TypeError, KeyError, AttributeError, RecursionError)  # what wrong data can raise
+
+
 def load_week(path: Path) -> Week | None:
     """Return the stored week, or None if there is none that makes sense."""
     try:
         return _week(json.loads(path.read_text(encoding="utf-8")))
-    except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
+    except (OSError, *SENSELESS):
         return None
 
 
@@ -137,8 +140,19 @@ def _week(data: dict) -> Week:
         _task(**data["task"]) if data["task"] else None,
         _places(data["positions"]),
         _places(data["seen"]),
-        (running,) if version == NO_HISTORY else tuple(_chosen(**chosen) for chosen in data["history"]),
+        _history(data.get("history")) or (running,),
     )
+
+
+def _history(data: object) -> tuple[Chosen, ...]:
+    """Return the entries that make sense. One that does not, such as a kind no longer known, must not cost the rest."""
+    history = []
+    for entry in data if isinstance(data, list) else []:
+        try:
+            history.append(_chosen(**entry))
+        except SENSELESS:
+            pass
+    return tuple(history)
 
 
 def _chosen(focus: dict, started: str) -> Chosen:
