@@ -1,10 +1,11 @@
+import json
 import sqlite3
-from dataclasses import replace
+from dataclasses import asdict, replace
 
 import pytest
 
 from gambit_ai.chesscom import parse_game
-from gambit_ai.store import PositionEval, Store
+from gambit_ai.store import PositionEval, Span, Store
 
 EVALS = [PositionEval(0, 12, 30, "e2e4"), PositionEval(1, 16, -10000, "e7e5", ("e7e5", "d1h5"), -2, -150)]
 
@@ -134,3 +135,67 @@ def test_a_database_from_a_newer_version_is_refused(tmp_path):
 
     with pytest.raises(sqlite3.DatabaseError, match="newer version of gambit"):
         Store(path)
+
+
+VERSION_2 = """
+    CREATE TABLE games (
+        username TEXT COLLATE NOCASE, id TEXT, end_time INTEGER, time_class TEXT, data TEXT,
+        PRIMARY KEY (username, id)
+    );
+    CREATE TABLE final_months (
+        username TEXT COLLATE NOCASE, year INTEGER, month INTEGER,
+        PRIMARY KEY (username, year, month)
+    );
+    CREATE TABLE evals (
+        game_id TEXT, settings TEXT, ply INTEGER, depth INTEGER, cp INTEGER, best TEXT, line TEXT, mate INTEGER,
+        second INTEGER,
+        PRIMARY KEY (game_id, ply)
+    );
+    PRAGMA user_version = 2;
+"""
+
+
+def test_a_database_from_before_lichess_keeps_everything(tmp_path, game):
+    path = tmp_path / "gambit.db"
+    old = sqlite3.connect(path)
+    old.executescript(VERSION_2)
+    old.execute("INSERT INTO games VALUES ('alice', ?, ?, 'rapid', ?)", (game.id, game.end_time, json.dumps(asdict(game))))
+    old.execute("INSERT INTO final_months VALUES ('alice', 2026, 11)")
+    old.execute("INSERT INTO evals VALUES (?, 'sf19 12/16', 0, 12, 30, 'e2e4', 'e2e4 e7e5', NULL, 20)", (game.id,))
+    old.commit()
+    old.close()
+
+    for _ in range(2):
+        with Store(path) as store:
+            assert store.games("alice", 0) == [game]
+            assert store.games("alice", 0, site="lichess") == []
+            assert store.is_final("alice", 2026, 11)
+            assert store.evals(game.id, "sf19 12/16") == [PositionEval(0, 12, 30, "e2e4", ("e2e4", "e7e5"), None, 20)]
+
+
+def test_an_upgrade_that_was_cut_short_is_finished(tmp_path, game):
+    path = tmp_path / "gambit.db"
+    with Store(path) as store:
+        store.save_month("alice", 2026, 11, [game], final=True)
+        store.db.execute("PRAGMA user_version = 2")  # the new column is there, but not yet the version
+
+    with Store(path) as store:
+        assert store.games("alice", 0) == [game]
+
+
+def test_the_sites_do_not_mix(store, game):
+    other = replace(game, id="https://lichess.org/abcd1234")
+    store.save_month("alice", 2026, 12, [game], final=False)
+    store.save_lichess("alice", [other], Span(1, 2))
+
+    assert store.games("alice", 0) == [game]
+    assert store.games("ALICE", 0, site="lichess") == [other]
+
+
+def test_the_span_of_lichess_games_is_remembered(store):
+    assert store.lichess_span("alice") is None
+    store.save_lichess("Alice", [], Span(1, 2, ("a", "b")))
+    store.save_lichess("Alice", [], Span(1, 3, ("a", "b")))
+    assert store.lichess_span("alice") == Span(1, 3, ("a", "b"))
+    store.save_lichess("Alice", [], Span(1, 3))
+    assert store.lichess_span("alice") == Span(1, 3, ())

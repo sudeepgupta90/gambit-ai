@@ -9,7 +9,7 @@ A personal chess coach that finds the recurring weaknesses in your own games and
 
 ## The idea
 
-1. Pull your recent games from Chess.com. Lichess support will follow.
+1. Pull your recent games from Chess.com or Lichess.
 2. Analyse them on your own computer with Stockfish.
 3. Find the patterns that repeat across games, such as missed pawn breaks, recurring tactical oversights or
    opening lines that keep going wrong.
@@ -22,7 +22,7 @@ See [ROADMAP.md](ROADMAP.md) for what comes next.
 
 ## What it does today
 
-`gambit report` downloads your recent Chess.com games, analyses them with Stockfish on your computer, and tells you
+`gambit report` downloads your recent games from Chess.com or Lichess, analyses them with Stockfish on your computer, and tells you
 what to work on:
 
 - **What to learn**: up to five points, each with the numbers behind it, an example and one thing to do. A point
@@ -63,13 +63,27 @@ python3 -m venv .venv
 Create a `data` folder in the project folder (`mkdir -p data`), and in it the file `config.toml`:
 
 ```toml
-username = "your-name"   # your Chess.com username
+username = "your-name"   # your username on Chess.com or Lichess
 
 # Optional, shown with their defaults:
+# site = "chess.com"     # or "lichess"
 # days = 180
 # time_class = "all"     # rapid, blitz, bullet, daily or all
 # workers = 4            # games analysed at once
 ```
+
+### Lichess
+
+Set `site = "lichess"` in the config file, or add `--site lichess` to a command. You need no Lichess account or token for
+this, only your username. If your name differs between the two sites, add `--username` as well.
+
+Each run looks at one site. Games, reports and plans of the two sites are kept apart, even if you have the same name on
+both. The time classes have the names used on Chess.com: on Lichess, `rapid` also covers classical games, `bullet` covers
+UltraBullet, and `daily` means correspondence. Where Lichess draws the line between blitz and rapid stays as it is there.
+
+Variants, games from a set-up position and games against the computer are left out, and so are the rare games against
+someone without a rating. The period goes by when a game started, so a correspondence game that began before it can be
+missing. Lichess sends about 25 games a second, so the first download can take a few minutes.
 
 ## Run
 
@@ -79,7 +93,7 @@ Run it from the project folder:
 .venv/bin/gambit report
 ```
 
-The options `--days`, `--username`, `--time-class` and `--workers` override the config file, for example
+The options `--days`, `--username`, `--site`, `--time-class` and `--workers` override the config file, for example
 `.venv/bin/gambit report --days 7 --time-class rapid`.
 
 For your study plan:
@@ -90,8 +104,8 @@ For your study plan:
 
 It takes the same options as the report. The focus, the task and the positions stay the same for seven days, even if you
 play more games. After that, the same command makes a new plan. It may choose the same focus again, but it brings positions
-you have not seen yet, until all are used. Add `--new` to choose again sooner. Each username and time class has its own
-plan.
+you have not seen yet, until all are used. Add `--new` to choose again sooner. Each username, site and time class has
+its own plan.
 
 To see whether your weaknesses are shrinking:
 
@@ -103,7 +117,7 @@ It takes the same options as the report. It follows the current focus of your pl
 them, it also looks at the 180 days before each focus began, even if `--days` is shorter. It never claims that the plan
 caused a change.
 
-To look at one game, give its Chess.com link, or nothing for your latest game:
+To look at one game, give its link from Chess.com or Lichess, or nothing for your latest game:
 
 ```sh
 .venv/bin/gambit game https://www.chess.com/game/live/123456789
@@ -136,8 +150,8 @@ A path in the config file comes first, then `engines/stockfish`, then `PATH`.
 
 Everything stays in the project's `data/` folder, which git ignores: your settings, the downloaded games and their
 analysis (`gambit.db`), the reports (`reports/`), the plans with your current week and earlier focuses (`plans/`), and
-the progress pages (`progress/`). The only detail about you that is sent out is your username, to Chess.com, to
-download your games.
+the progress pages (`progress/`). The only detail about you that is sent out is your username, to Chess.com or
+Lichess, to download your games.
 
 ## Inspiration
 

@@ -5,6 +5,7 @@ from dataclasses import dataclass, fields
 from pathlib import Path
 
 TIME_CLASSES = ("rapid", "blitz", "bullet", "daily", "all")
+SITES = ("chess.com", "lichess")
 MAX_DAYS = 36500  # a century; far more would overflow the date arithmetic
 
 
@@ -19,12 +20,19 @@ class Settings:
     time_class: str
     workers: int
     stockfish: Path | None
+    site: str = "chess.com"
+
+    @property
+    def site_name(self) -> str:
+        return self.site.capitalize()
 
 
 def load_settings(root: Path, overrides: dict) -> Settings:
     """Defaults, then data/config.toml, then the overrides that are not None."""
     path = root / "data" / "config.toml"
-    values = {"username": None, "days": 180, "time_class": "all", "workers": 4, "stockfish": None}
+    values = {
+        "username": None, "days": 180, "time_class": "all", "workers": 4, "stockfish": None, "site": "chess.com"
+    }
     values |= _read(path)
     values |= {name: value for name, value in overrides.items() if value is not None}
 
@@ -36,6 +44,8 @@ def load_settings(root: Path, overrides: dict) -> Settings:
         raise ConfigError("workers must be a whole number, 1 or more.")
     if values["time_class"] not in TIME_CLASSES:
         raise ConfigError(f"time_class must be one of: {', '.join(TIME_CLASSES)}.")
+    if values["site"] not in SITES:
+        raise ConfigError(f"site must be one of: {', '.join(SITES)}.")
     stockfish = values["stockfish"]
     if stockfish is not None:
         if not isinstance(stockfish, str) or not stockfish:

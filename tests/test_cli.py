@@ -1,7 +1,9 @@
+import io
 import logging
 import sys
 import time
 from datetime import datetime, timedelta, timezone
+from urllib.error import HTTPError, URLError
 
 import chess.engine
 import pytest
@@ -868,3 +870,153 @@ def test_a_short_run_has_no_first_look(root, record, capsys):
 def test_a_first_look_counts_the_games_analysed_before(root, record, capsys):
     assert run(root, FakeChessCom({(2026, 12): [record(200, ended=NOW - timedelta(days=9))]})) == 0
     assert "41 games," in run_with_first_look(root, many(record, 80))
+
+
+@pytest.fixture
+def lichess(fake_lichess, make_lichess_record):
+    def games(*names, ended=NOW - timedelta(days=2), **overrides):
+        times = {"createdAt": int(ended.timestamp() - 600) * 1000, "lastMoveAt": int(ended.timestamp()) * 1000}
+        return fake_lichess(*[make_lichess_record(id=name, **times | overrides) for name in names])
+
+    return games
+
+
+def run_lichess(root, server, command="report", *args, engines=None, fetch=None, site=("--site", "lichess")):
+    def no_chesscom(*args):
+        pytest.fail("Chess.com should not be asked")
+
+    return main(
+        [command, *site, *args], root=root, fetch=fetch or no_chesscom, engine_factory=engines or FakeEngines(),
+        now=NOW, lichess_opener=server,
+    )
+
+
+@pytest.mark.parametrize("command, folder, title", [
+    ("report", "reports", "# Chess report for alice on Lichess: last 180 days"),
+    ("plan", "plans", "# Study plan for alice on Lichess"),
+    ("progress", "progress", "# Progress for alice on Lichess"),
+])
+def test_every_command_reads_lichess(root, lichess, capsys, focuses, command, folder, title):
+    assert run_lichess(root, lichess("abcd1234"), command) == 0
+
+    out, err = capsys.readouterr()
+    assert out.startswith(title + "\n") and "1 game" in out
+    assert "Downloading games from Lichess..." in err and "Chess.com" not in err
+    names = {path.name for path in (root / "data" / folder).iterdir()}
+    day = NOW.astimezone().date()
+    expected = {f"{day}-alice@lichess-all.md", "alice@lichess-all.json"}
+    assert names == (expected if command == "plan" else {f"{day}-alice@lichess-all-180-days.md"})
+
+
+def test_the_site_can_be_set_in_the_config_file(root, lichess, capsys):
+    (root / "data" / "config.toml").write_text('username = "alice"\nsite = "lichess"\n')
+    assert run_lichess(root, lichess("abcd1234"), site=()) == 0
+    assert "alice on Lichess" in capsys.readouterr().out
+
+
+def test_the_same_name_on_both_sites_never_mixes(root, chesscom, lichess, capsys, focuses):
+    server = lichess("abcd1234", "abcd5678")
+    assert run(root, chesscom) == 0
+    before = capsys.readouterr().out
+    assert run_plan(root, chesscom) == 0
+    kept = {path: path.read_text() for path in (root / "data").rglob("*alice*")}
+    focuses[0] = Focus("wins")
+    capsys.readouterr()
+
+    assert run_lichess(root, server) == 0
+    assert "2 games," in capsys.readouterr().out
+    assert run_lichess(root, server, "plan") == 0
+    assert WINS in capsys.readouterr().out
+    assert {path: path.read_text() for path in kept} == kept
+
+    engines = FakeEngines()
+    assert run(root, chesscom, engines) == 0
+    assert capsys.readouterr().out == before and engines.evaluations == 0
+
+
+def test_offline_with_games_of_the_other_site_only(root, chesscom, lichess, capsys):
+    run(root, chesscom)
+    server = lichess()
+    server.errors = [URLError("offline")]
+    capsys.readouterr()
+
+    assert run_lichess(root, server) == 1
+
+    out, err = capsys.readouterr()
+    assert out == "" and "offline" in err.splitlines()[-1]
+
+
+def test_a_lichess_download_that_breaks_is_mentioned(root, lichess, capsys, broken):
+    server = lichess("abcd1234", "abcd5678")
+    server.breaks = [(1, broken)]
+    assert run_lichess(root, server) == 0
+    out = capsys.readouterr().out
+    assert "1 game," in out and "from Lichess" in out and "Some games may be missing" in out
+
+    assert run_lichess(root, server) == 0
+    out = capsys.readouterr().out
+    assert "2 games," in out and "missing" not in out
+
+
+def test_an_unknown_lichess_player(root, lichess, capsys):
+    server = lichess()
+    server.errors = [HTTPError("https://lichess.org", 404, "", {}, io.BytesIO())]
+    assert run_lichess(root, server) == 1
+    assert capsys.readouterr().err.splitlines()[-1] == "No Lichess player named alice"
+
+
+@pytest.mark.parametrize("link", [
+    "https://lichess.org/abcd1234", "lichess.org/abcd1234/black", "https://lichess.org/abcd1234/white#24",
+    "https://lichess.org/abcd1234wxyz", "https://www.lichess.org/abcd1234?x=1", " https://lichess.org/abcd1234/ ",
+])
+def test_a_lichess_link_picks_the_site(root, lichess, capsys, link):
+    assert run_lichess(root, lichess("ABCD1234", "abcd1234", "zzzz9999"), "game", link, site=()) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("# You (1000)") and "https://lichess.org/abcd1234\n" in out
+
+
+def test_a_chess_com_link_picks_the_site(root, chesscom, lichess, capsys):
+    server = lichess("abcd1234")
+    link = "https://www.chess.com/game/live/1"
+    assert run_lichess(root, server, "game", link, fetch=chesscom) == 0
+    assert "/live/1\n" in capsys.readouterr().out and server.requests == []
+
+
+@pytest.mark.parametrize("args", [("abcd1234",), ()])
+def test_a_lichess_game_by_its_id_or_the_latest(root, lichess, capsys, args):
+    assert run_lichess(root, lichess("abcd1234"), "game", *args) == 0
+    assert "https://lichess.org/abcd1234\n" in capsys.readouterr().out
+
+
+def test_an_id_of_digits_is_a_lichess_game_on_lichess(root, lichess, capsys):
+    assert run_lichess(root, lichess("12345678"), "game", "12345678") == 0
+    assert "https://lichess.org/12345678\n" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("link", ["https://lichess.org/@/alice", "https://notlichess.org/abcd1234", "abcd", "abcd1234x"])
+def test_other_lichess_addresses_are_rejected(root, lichess, capsys, link):
+    server = lichess("abcd1234")
+    assert run_lichess(root, server, "game", link) == 1
+    assert capsys.readouterr().err == f"{link} is not a Lichess game link or ID.\n"
+    assert server.requests == []
+
+
+def test_an_unknown_lichess_game_is_explained(root, lichess, capsys):
+    assert run_lichess(root, lichess("abcd1234"), "game", "https://lichess.org/zzzz9999", site=()) == 1
+    err = capsys.readouterr().err
+    assert "Game zzzz9999 is not among alice's Lichess games of the last 180 days" in err
+    assert "gambit report --site lichess --days N" in err
+
+    assert run_lichess(root, lichess(), "game", "--username", "carol") == 1
+    assert "No games found for carol on Lichess in the last 180 days" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("command", ["report", "plan", "progress", "game"])
+def test_the_help_lists_the_site(capsys, command):
+    assert main([command, "--help"]) == 0
+    assert "--site" in capsys.readouterr().out
+
+
+def test_an_unknown_site_is_one_line(root, chesscom, capsys):
+    assert run(root, chesscom, args=["--site", "chess24"]) == 1
+    assert capsys.readouterr().err == "site must be one of: chess.com, lichess.\n"

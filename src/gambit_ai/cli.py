@@ -5,8 +5,9 @@ import logging
 import re
 import sqlite3
 import sys
+import urllib.request
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from typing import Annotated
@@ -14,6 +15,7 @@ from typing import Annotated
 import chess.engine
 import typer
 
+from gambit_ai import lichess
 from gambit_ai.analysis import MIN_PLIES, Engine, analyse_games, ply_count, settings_key
 from gambit_ai.chesscom import Game, NetworkError, UnknownPlayer, fetch_month, months_between, parse_game
 from gambit_ai.config import ConfigError, Settings, load_settings
@@ -31,11 +33,14 @@ from gambit_ai.wording import count_games
 FAILURES_SHOWN = 5
 FIRST_LOOK = 40  # games, a few minutes of analysis; only worth it if as many are left
 FIRST_RUN = "Analysing your games. A first run can take half an hour. Ctrl-C keeps what is done."
-ADDRESS = re.compile(r"(?:https?://)?(?:[\w-]+\.)*chess\.com(/.*)", re.IGNORECASE)
+ADDRESS = re.compile(r"(?:https?://)?(?:[\w-]+\.)*(chess\.com|lichess\.org)(/.*)", re.IGNORECASE)
+# A player's own link has 12 characters, of which the first 8 name the game.
+LICHESS_GAME = re.compile(r"/([A-Za-z0-9]{8})(?:[A-Za-z0-9]{4})?(?:/(?:white|black))?/?(?:[?#].*)?")
 
 # Options that several commands share.
 Days = Annotated[int | None, typer.Option(help="How far back to look (default: 180).")]
-Username = Annotated[str | None, typer.Option(help="Your Chess.com username.")]
+Username = Annotated[str | None, typer.Option(help="Your username on the site.")]
+Site = Annotated[str | None, typer.Option(help="chess.com or lichess (default: chess.com).")]
 TimeClass = Annotated[str | None, typer.Option(help="rapid, blitz, bullet, daily or all (default: all).")]
 Workers = Annotated[int | None, typer.Option(help="Games analysed at once (default: 4).")]
 
@@ -51,6 +56,7 @@ class Tools:
     root: Path
     now: datetime
     fetch: Callable
+    lichess_opener: Callable
     engine_factory: Callable
     install: Callable
 
@@ -66,6 +72,7 @@ def main(
     engine_factory=Engine,
     install=install_stockfish,
     now: datetime | None = None,
+    lichess_opener=urllib.request.urlopen,
 ) -> int:
     """Run the command and return its exit code.
 
@@ -77,7 +84,7 @@ def main(
 
     def run(command, options: dict, *args) -> int:
         """Run `command(settings, tools, *args)` and return the exit code."""
-        return _run(command, options, args, Tools(root, now, fetch, engine_factory, install))
+        return _run(command, options, args, Tools(root, now, fetch, lichess_opener, engine_factory, install))
 
     try:
         app(args=argv, prog_name="gambit", obj=run)
@@ -96,11 +103,12 @@ def _report_command(
     context: typer.Context,
     days: Days = None,
     username: Username = None,
+    site: Site = None,
     time_class: TimeClass = None,
     workers: Workers = None,
 ) -> None:
     """Report on your recent games. Options override data/config.toml."""
-    options = {"days": days, "username": username, "time_class": time_class, "workers": workers}
+    options = {"days": days, "username": username, "site": site, "time_class": time_class, "workers": workers}
     raise typer.Exit(context.obj(_report, options))
 
 
@@ -109,12 +117,13 @@ def _plan_command(
     context: typer.Context,
     days: Days = None,
     username: Username = None,
+    site: Site = None,
     time_class: TimeClass = None,
     workers: Workers = None,
     new: Annotated[bool, typer.Option("--new", help="Choose a focus now, before the week ends.")] = False,
 ) -> None:
     """Get one thing to work on this week. Options override data/config.toml."""
-    options = {"days": days, "username": username, "time_class": time_class, "workers": workers}
+    options = {"days": days, "username": username, "site": site, "time_class": time_class, "workers": workers}
     raise typer.Exit(context.obj(_plan, options, new))
 
 
@@ -123,23 +132,25 @@ def _progress_command(
     context: typer.Context,
     days: Days = None,
     username: Username = None,
+    site: Site = None,
     time_class: TimeClass = None,
     workers: Workers = None,
 ) -> None:
     """See whether your weaknesses are shrinking. Options override data/config.toml."""
-    options = {"days": days, "username": username, "time_class": time_class, "workers": workers}
+    options = {"days": days, "username": username, "site": site, "time_class": time_class, "workers": workers}
     raise typer.Exit(context.obj(_show_progress, options))
 
 
 @app.command("game")
 def _game_command(
     context: typer.Context,
-    link: Annotated[str | None, typer.Argument(help="Chess.com link or number (default: your latest game).")] = None,
+    link: Annotated[str | None, typer.Argument(help="Link or number of the game (default: your latest).")] = None,
     username: Username = None,
+    site: Site = None,
     all_moves: Annotated[bool, typer.Option("--all-moves", help="List every move of both players.")] = False,
 ) -> None:
     """Show what decided one of your games."""
-    raise typer.Exit(context.obj(_game, {"username": username}, link, all_moves))
+    raise typer.Exit(context.obj(_game, {"username": username, "site": site}, link, all_moves))
 
 
 def _run(command, options: dict, args: tuple, tools: Tools) -> int:
@@ -163,7 +174,7 @@ def _run(command, options: dict, args: tuple, tools: Tools) -> int:
 
 
 def _report(settings: Settings, tools: Tools) -> None:
-    name = f"{_today(tools)}-{settings.username.lower()}-{settings.time_class}-{settings.days}-days.md"
+    name = f"{_today(tools)}-{_file_name(settings)}-{settings.time_class}-{settings.days}-days.md"
     path = tools.root / "data" / "reports" / name
 
     def first_look(facts: list[GameFacts], left: int) -> None:
@@ -171,11 +182,11 @@ def _report(settings: Settings, tools: Tools) -> None:
             f"This is a first look at {count_games(len(facts))}, starting with your newest. Another {left} are still being "
             "analysed, and the full report will replace this one."
         )
-        _save(render(facts, settings.days, [notice], settings.username, settings.time_class), path)
+        _save(render(facts, settings.days, [notice], _player(settings), settings.time_class), path)
         _say(f"\nFirst look saved to {path}. The full report will replace it.")
 
     facts, notices = _recent_facts(settings, tools, "report", first_look=first_look)
-    _publish(render(facts, settings.days, notices, settings.username, settings.time_class), path, "Report")
+    _publish(render(facts, settings.days, notices, _player(settings), settings.time_class), path, "Report")
 
 
 def _plan(settings: Settings, tools: Tools, new: bool) -> None:
@@ -189,7 +200,7 @@ def _plan(settings: Settings, tools: Tools, new: bool) -> None:
             stored.replace(kept)
             _say(f"Your earlier plans could not be read. The file is kept as {kept}")
         save_week(stored, week)
-    text = render_plan(found, week, settings.days, notices, settings.username, settings.time_class)
+    text = render_plan(found, week, settings.days, notices, _player(settings), settings.time_class)
     _publish(text, stored.with_name(f"{today}-{stored.stem}.md"), "Plan")
 
 
@@ -203,14 +214,23 @@ def _show_progress(settings: Settings, tools: Tools) -> None:
     if stored.exists() and not week:
         notices.append(f"Your earlier plans could not be read from {stored.name}, so they are not in this progress report.")
     text = render_progress(
-        facts, history, settings.days, notices, settings.username, settings.time_class, tools.now
+        facts, history, settings.days, notices, _player(settings), settings.time_class, tools.now
     )
-    name = f"{today}-{settings.username.lower()}-{settings.time_class}-{settings.days}-days.md"
+    name = f"{today}-{_file_name(settings)}-{settings.time_class}-{settings.days}-days.md"
     _publish(text, tools.root / "data" / "progress" / name, "Progress")
 
 
 def _week_file(settings: Settings, tools: Tools) -> Path:
-    return tools.root / "data" / "plans" / f"{settings.username.lower()}-{settings.time_class}.json"
+    return tools.root / "data" / "plans" / f"{_file_name(settings)}-{settings.time_class}.json"
+
+
+def _file_name(settings: Settings) -> str:
+    """Return the player's name for files. No username has an @, so those of the two sites cannot clash."""
+    return settings.username.lower() + ("" if settings.site == "chess.com" else f"@{settings.site}")
+
+
+def _player(settings: Settings) -> str:
+    return settings.username if settings.site == "chess.com" else f"{settings.username} on {settings.site_name}"
 
 
 def _recent_facts(
@@ -223,12 +243,12 @@ def _recent_facts(
     since = since or tools.now - timedelta(days=settings.days)
     notices = []
     with Store(tools.root / "data" / "gambit.db") as store:
-        network_error = _download(store, settings.username, since, tools)
+        network_error = _download(store, settings, since, tools)
         if network_error:
-            if not store.games(settings.username, since=0):
+            if not store.games(settings.username, since=0, site=settings.site):
                 raise CommandError(str(network_error))
             notices.append(f"{network_error}. Some games may be missing.")
-        games = store.games(settings.username, int(since.timestamp()), settings.time_class)
+        games = store.games(settings.username, int(since.timestamp()), settings.time_class, settings.site)
         facts, failed = _facts(games, store, settings, tools, FIRST_RUN, first_look)
     if failed:
         for game_id, reason in list(failed.items())[:FAILURES_SHOWN]:
@@ -255,13 +275,16 @@ def _publish(text: str, path: Path, name: str) -> None:
 
 
 def _game(settings: Settings, tools: Tools, link: str | None, all_moves: bool) -> None:
-    number, kind = (None, None) if link is None else _parse_link(link)
+    number = kind = None
+    if link is not None:
+        site, number, kind = _parse_link(link, settings)
+        settings = replace(settings, site=site)
     with Store(tools.root / "data" / "gambit.db") as store:
-        game = _find_game(store, settings.username, number, kind) if number else None
+        game = _find_game(store, settings, number, kind) if number else None
         if game is None:
             since = tools.now - timedelta(days=settings.days)
-            network_error = _download(store, settings.username, since, tools)
-            game = _find_game(store, settings.username, number, kind)
+            network_error = _download(store, settings, since, tools)
+            game = _find_game(store, settings, number, kind)
             if network_error:
                 if game is None:
                     raise CommandError(str(network_error))
@@ -269,10 +292,11 @@ def _game(settings: Settings, tools: Tools, link: str | None, all_moves: bool) -
                     _say(f"{network_error}. This is the latest game already downloaded.")
         if game is None:
             if number is None:
-                raise CommandError(f"No games found for {settings.username} in the last {settings.days} days.")
+                raise CommandError(f"No games found for {_player(settings)} in the last {settings.days} days.")
+            of_site, option = ("", "") if settings.site == "chess.com" else ("Lichess ", " --site lichess")
             raise CommandError(
-                f"Game {number} is not among {settings.username}'s games of the last {settings.days} days. "
-                "For an older one, first run: gambit report --days N"
+                f"Game {number} is not among {settings.username}'s {of_site}games of the last {settings.days} days. "
+                f"For an older one, first run: gambit report{option} --days N"
             )
         facts, failed = _facts(
             [game], store, settings, tools, "Analysing the game. This takes about half a minute."
@@ -284,23 +308,32 @@ def _game(settings: Settings, tools: Tools, link: str | None, all_moves: bool) -
     sys.stdout.write(render_game(facts[0], all_moves))
 
 
-def _parse_link(link: str) -> tuple[str, str | None]:
-    """Return the number of the game, and "live" or "daily" if the link says which."""
+def _parse_link(link: str, settings: Settings) -> tuple[str, str, str | None]:
+    """Return the site and number of the game, and "live" or "daily" if the link says which.
+
+    A link says itself which site it is from; a number is from the site in the settings.
+    """
     text = link.strip()
-    if re.fullmatch(r"\d+", text):
-        return text, None
     address = ADDRESS.fullmatch(text)
-    path = address[1].lower() if address else ""
-    number = re.search(r"(?:/(?:game|live|daily)/|[#?&]g=)(\d+)(?![^/?#&])", path)
-    if not number:
-        raise CommandError(f"{link} is not a Chess.com game link or number.")
-    kind = re.search(r"/(live|daily)\b", path)
-    return number[1], kind and kind[1]
+    if address and address[1].lower() == "lichess.org":
+        number = LICHESS_GAME.fullmatch(address[2])
+        if number:
+            return "lichess", number[1], None
+    elif address:
+        path = address[2].lower()
+        number = re.search(r"(?:/(?:game|live|daily)/|[#?&]g=)(\d+)(?![^/?#&])", path)
+        if number:
+            kind = re.search(r"/(live|daily)\b", path)
+            return "chess.com", number[1], kind and kind[1]
+    elif re.fullmatch(r"\d+" if settings.site == "chess.com" else r"[A-Za-z0-9]{8}", text):
+        return settings.site, text, None
+    number = "number" if settings.site == "chess.com" else "ID"
+    raise CommandError(f"{link} is not a {settings.site_name} game link or {number}.")
 
 
-def _find_game(store: Store, username: str, number: str | None, kind: str | None) -> Game | None:
+def _find_game(store: Store, settings: Settings, number: str | None, kind: str | None) -> Game | None:
     """Return the stored game with this number and, if given, of this kind; without a number, the latest one."""
-    games = store.games(username, since=0)
+    games = store.games(settings.username, since=0, site=settings.site)
     if number is None:
         return games[-1] if games else None
     for game in games:
@@ -339,28 +372,32 @@ def _facts(
     return derived(key), failed
 
 
-def _download(store: Store, username: str, since: datetime, tools: Tools) -> NetworkError | None:
-    """Store the games of each month that may have new ones. Return the error that stopped it, if any."""
+def _download(store: Store, settings: Settings, since: datetime, tools: Tools) -> NetworkError | None:
+    """Store the games since then that are not stored yet. Return the error that stopped it, if any."""
+    _say(f"Downloading games from {settings.site_name}...")
+    try:
+        if settings.site == "lichess":
+            lichess.download(store, settings.username, since, tools.now, tools.lichess_opener)
+        else:
+            _download_months(store, settings.username, since, tools)
+    except UnknownPlayer as error:
+        raise CommandError(f"No {settings.site_name} player named {settings.username}") from error
+    except NetworkError as error:
+        return error
+    return None
+
+
+def _download_months(store: Store, username: str, since: datetime, tools: Tools) -> None:
+    """Store the games of each month that may have new ones on Chess.com."""
     # Chess.com's monthly archives run on UTC.
     now = tools.now.astimezone(timezone.utc)
-    months = [
-        month
-        for month in months_between(since.astimezone(timezone.utc), now)
-        if not store.is_final(username, *month)
-    ]
-    if months:
-        _say("Downloading games from Chess.com...")
-    for year, month in months:
-        try:
-            records = tools.fetch(username, year, month)
-        except UnknownPlayer as error:
-            raise CommandError(f"No Chess.com player named {username}") from error
-        except NetworkError as error:
-            return error
+    for year, month in months_between(since.astimezone(timezone.utc), now):
+        if store.is_final(username, year, month):
+            continue
+        records = tools.fetch(username, year, month)
         games = [game for record in records if (game := parse_game(record, username))]
         next_month = datetime(year + month // 12, month % 12 + 1, 1, tzinfo=timezone.utc)
         store.save_month(username, year, month, games, final=now >= next_month + timedelta(days=1))
-    return None
 
 
 def _analyse(games, store: Store, path: str, workers: int, engine_factory, announcement: str, progress) -> tuple[dict[str, str], str]:

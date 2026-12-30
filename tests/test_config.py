@@ -29,6 +29,13 @@ def test_options_override_the_file(tmp_path):
     assert settings == Settings("bob", 3, "all", 2, None)
 
 
+def test_the_site(tmp_path):
+    assert load_settings(tmp_path, {"username": "alice"}).site == "chess.com"
+    write_config(tmp_path, 'username = "alice"\nsite = "lichess"\n')
+    assert load_settings(tmp_path, {"site": None}).site == "lichess"
+    assert load_settings(tmp_path, {"site": "chess.com"}).site == "chess.com"
+
+
 def test_relative_stockfish_path_starts_at_the_root(tmp_path):
     write_config(tmp_path, 'username = "alice"\nstockfish = "bin/stockfish"\n')
 
@@ -59,6 +66,9 @@ def test_absolute_stockfish_path_is_kept(tmp_path):
         ("", {"username": "alice", "time_class": "slow"}, "time_class"),
         ("stockfish = 3", {"username": "alice"}, "stockfish"),
         ('stockfish = ""', {"username": "alice"}, "stockfish"),
+        ('site = "chess24"', {"username": "alice"}, "site"),
+        ("site = [1]", {"username": "alice"}, "site"),
+        ("", {"username": "alice", "site": "chess24"}, "site"),
         ("dayz = 3", {"username": "alice"}, "dayz"),
     ],
 )
