@@ -36,7 +36,7 @@ from gambit_ai.patterns import (
     summarise,
 )
 from gambit_ai.scoring import LAST_OPENING_MOVE
-from gambit_ai.themes import BREAKS, CENTRE, KING, LOOSE, MATES, Theme, find_themes
+from gambit_ai.themes import ALLOWED, BREAKS, CENTRE, LOOSE, MATES, Theme, find_themes
 from gambit_ai.wording import (
     ACTIONS,
     LESSONS,
@@ -107,7 +107,6 @@ MEANINGS = {
     MATES: "The king can be checkmated by force.",
     BREAKS: "A pawn move attacks an enemy pawn, to open lines or free your pieces.",
     CENTRE: "The better move was to push the d-pawn or e-pawn.",
-    KING: "With few pieces left, a king move was wrong, or a king move was the better one.",
 }
 CAUSE_HINTS = {
     "missed_mate": "There is a forced checkmate",
@@ -127,14 +126,15 @@ def render(games: list[GameFacts], days: int, notices: list[str], username: str,
     else:
         context = summarise(games)
         ranked, rare = find_patterns(games)
-        chances, leaks = find_chances(games), find_leaks(games)
+        chances, leaks, practice = find_chances(games), find_leaks(games), pick_practice(games)
+        shown = {(m.game.id, m.ply) for m in practice + [m for p in ranked[:FINDINGS] for m in p.examples]}
         blocks += [
             _header(games, kind),
             *notes,
             *_learn(find_points(games, context, ranked, chances, leaks)),
             *_patterns(ranked, rare, find_pawns(games), context, len(games)),
-            *_themes(find_themes(games)),
-            *_practice(pick_practice(games)),
+            *_themes(find_themes(games, shown)),
+            *_practice(practice),
             *_chances(chances),
             *_openings(context, len(games)),
             *_leaks(leaks),
@@ -360,8 +360,8 @@ def _themes(themes: list[Theme]) -> list[str]:
     return [
         *blocks,
         "**One way to divide the study**, a part per week:\n\n"
-        "1. Recognise it in the positions above.\n"
-        "2. Go through the opening lines you play, and look for where it comes up.\n"
+        "1. Recognise it in the positions above. Set them up and find it before you read the answer.\n"
+        "2. Go through the opening lines you play, and look for where it can come up.\n"
         "3. Look at it from the other side: when can your opponent do it to you?\n"
         "4. Mix it with other positions, and look for it in your newest games.",
     ]
@@ -375,8 +375,8 @@ def _theme_to_study(theme: Theme) -> str:
     parts = [f"missed this {count_times(theme.missed)}"] if theme.missed else []
     if theme.allowed:
         parts.append(f"allowed it {count_times(theme.allowed)}")
-    if theme.name in (CENTRE, KING):
-        parts = [f"made such a mistake {count_times(_cases(theme))}"]
+    if theme.name == CENTRE:
+        parts = [f"missed such a push {count_times(theme.missed)}"]
     text = (
         f"**{theme.name}.** {MEANINGS[theme.name]} You {' and '.join(parts)}. "
         f"Your opponents: {theme.opponents} time{'' if theme.opponents == 1 else 's'} in all."
@@ -387,11 +387,13 @@ def _theme_to_study(theme: Theme) -> str:
             f" It stands out in your {name} ({colour}): it came up in {theme.opening_games} of those "
             f"{theme.opening_played} games."
         )
-    positions = ", ".join(
-        f"[move {move.move_number}]({board_link(move.fen, move.game.player_is_white)}) ([game]({move.game.id}))"
+    positions = [
+        f"- [Move {move.move_number}]({board_link(move.fen, move.game.player_is_white)}): you "
+        f"{'allowed' if move.cause.key in ALLOWED else 'missed'} it with {move.played}. Better was {move.best}. "
+        f"[Game]({move.game.id})"
         for move in theme.examples
-    )
-    return f"{text} Your positions: {positions}."
+    ]
+    return "\n\n".join([text, *(["\n".join(positions)] if positions else [])])
 
 
 def _practice(moves: list[MoveFact]) -> list[str]:

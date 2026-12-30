@@ -477,13 +477,16 @@ def test_the_cost_of_a_move_needs_enough_moves_at_each_stage(few):
 
 
 def test_themes_to_study():
-    fork = [facts(*causes("missed_tactic", 1, tactic="fork"), number=n) for n in range(1, 11)]
+    fork = [
+        facts(fact(game=game(n), loss=12.0, cause=Cause("missed_tactic", "fork")), number=n) for n in range(1, 11)
+    ]
     text = render(fork, 180, [], "sample", "all")
     section = text.split("## Themes to study\n")[1].split("\n## ")[0]
     assert "**Forks.**" in section
     assert "You missed this 10 times." in section
     assert "Your opponents: 0 times" in section
     assert section.count("https://lichess.org/editor/") == 3
+    assert "you missed it with Qd2. Better was d5" in section
     assert "Recognise it" in section and "other side" in section
 
 
@@ -497,6 +500,26 @@ def test_only_three_themes_are_shown_and_the_rest_are_named():
     assert section.index("**Forks.**") < section.index("**Pawn breaks.**") < section.index("**Loose pieces.**")
     assert "**Checkmate patterns.**" not in section
     assert "Also seen often: checkmate patterns (10 times)." in section
+
+
+def test_a_theme_says_what_was_allowed_and_where_it_stands_out():
+    caro = Opening("Caro-Kann Defense", None, 2)
+    games = [
+        facts(fact(game=game(n), loss=12.0, cause=Cause("allowed_tactic", "fork")), number=n) for n in range(1, 13)
+    ]
+    games = [GameFacts(g.game, g.moves, [], 50.0, False, caro) for g in games]
+    games += [facts(number=n) for n in range(100, 151)]
+    games.append(GameFacts(game(200), [], [], 50.0, False, caro))
+    section = render(games, 180, [], "sample", "all").split("## Themes to study\n")[1].split("\n## ")[0]
+    assert "You allowed it 12 times." in section and "missed" not in section.split("**One way")[0]
+    assert "you allowed it with Qd2. Better was d5" in section
+    assert "it came up in 12 of those 13 games" in section
+
+
+def test_centre_pushes_have_their_own_wording():
+    pushes = [facts(fact(loss=12.0, best="d4", cause=Cause("no_material")), number=n) for n in range(1, 11)]
+    section = render(pushes, 180, [], "sample", "all").split("## Themes to study\n")[1]
+    assert "You missed such a push 10 times." in section
 
 
 def test_no_themes_section_without_a_theme():

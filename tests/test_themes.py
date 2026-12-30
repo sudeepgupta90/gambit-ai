@@ -5,8 +5,6 @@ from gambit_ai.tactics import Cause
 from gambit_ai.themes import find_themes
 from test_report import fact, facts, game
 
-KINGS = "4k3/8/8/8/8/8/3PP3/4K3 w - - 0 40"
-
 
 def mistake(key, tactic=None, number=1, **fields):
     return fact(**{"game": game(number), "loss": 12.0, "cause": Cause(key, tactic)} | fields)
@@ -37,18 +35,17 @@ def test_a_mistake_belongs_to_a_theme(key, tactic, name):
     assert names(in_games(10, key, tactic)) == [name]
 
 
-@pytest.mark.parametrize("fields, name", [
-    (dict(best="d4", played="Kf2", phase="middlegame"), "Centre pawn pushes"),
-    (dict(best="Kf2", played="d3", phase="endgame"), "King play in the endgame"),
-    (dict(best="d4", played="Kf2", phase="endgame"), "King play in the endgame"),
+@pytest.mark.parametrize("key", ["pawn", "no_material"])
+@pytest.mark.parametrize("best", ["d4", "e5+"])
+def test_a_missed_push_in_the_centre_is_a_theme(key, best):
+    assert names(in_games(10, key, best=best, played="Kf2")) == ["Centre pawn pushes"]
+
+
+@pytest.mark.parametrize("fields", [
+    dict(best="c4"), dict(best="f4"), dict(best="dxe5"), dict(best="Kf2"), dict(best="d4", phase="endgame"),
 ])
-def test_a_quiet_mistake_is_named_by_the_moves(fields, name):
-    assert names(in_games(10, "no_material", fen=KINGS, **fields)) == [name]
-
-
-def test_a_king_move_before_the_endgame_or_a_push_in_it_is_no_theme():
-    assert names(in_games(10, "no_material", fen=KINGS, best="Kf2", played="d3", phase="middlegame")) == []
-    assert names(in_games(10, "pawn", fen=KINGS, best="d4", played="e3", phase="endgame")) == []
+def test_other_quiet_mistakes_are_no_theme(fields):
+    assert names(in_games(10, "no_material", **fields)) == []
 
 
 def test_a_tactic_without_a_name_is_no_theme():
@@ -73,6 +70,18 @@ def test_missed_allowed_and_opponents_are_counted():
     assert (theme.missed, theme.allowed, theme.opponents) == (6, 4, 1)
 
 
+@pytest.mark.parametrize("key", ["hanging", "allowed_mate", "allowed_tactic"])
+def test_what_the_opponent_could_do_counts_as_allowed(key):
+    [theme] = find_themes(in_games(10, key, "fork" if key == "allowed_tactic" else None))
+    assert (theme.missed, theme.allowed) == (0, 10)
+
+
+def test_positions_shown_elsewhere_are_left_out():
+    games = in_games(10, "missed_break")
+    shown = {(g.game.id, 27) for g in games[:8]}
+    assert [m.game.id for m in find_themes(games, shown)[0].examples] == [g.game.id for g in games[8:]]
+
+
 def test_examples_are_the_costliest_from_different_games():
     games = in_games(10, "missed_break", loss=11.0)
     games[4].moves.append(mistake("missed_break", number=5, loss=60.0))
@@ -93,6 +102,13 @@ def test_an_opening_is_named_only_if_the_theme_stands_out_in_it():
     assert (theme.opening, theme.opening_games, theme.opening_played) == (("Caro-Kann Defense", "White"), 12, 12)
     even = in_games(12, "missed_break", opening=CARO) + in_games(12, "missed_break", opening=OTHER, first=50)
     assert find_themes(even)[0].opening is None
+
+
+def test_an_opening_needs_ten_games_and_a_name():
+    quiet = [facts(number=n) for n in range(100, 400)]
+    assert find_themes(in_games(9, "missed_break", opening=CARO) + in_games(1, "missed_break", first=20) + quiet)[0].opening is None
+    unnamed = in_games(12, "missed_break", opening=Opening("", None, 0))
+    assert find_themes(unnamed + quiet)[0].opening is None
 
 
 def test_a_small_surplus_in_one_opening_can_be_luck():

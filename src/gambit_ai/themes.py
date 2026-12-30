@@ -3,6 +3,7 @@
 import math
 import re
 from collections import Counter, defaultdict
+from collections.abc import Collection
 from dataclasses import dataclass
 
 from gambit_ai.facts import GameFacts, MoveFact
@@ -21,7 +22,7 @@ TACTICS = {
     "promotion": "Pawn promotion",
 }
 LOOSE, MATES, BREAKS = "Loose pieces", "Checkmate patterns", "Pawn breaks"
-CENTRE, KING = "Centre pawn pushes", "King play in the endgame"
+CENTRE = "Centre pawn pushes"
 CAUSES = {
     "hanging": LOOSE,
     "missed_material": LOOSE,
@@ -30,6 +31,7 @@ CAUSES = {
     "missed_break": BREAKS,
 }
 QUIET = {"pawn", "no_material"}  # mistakes for which the report has no cause
+ALLOWED = {"hanging", "allowed_tactic", "allowed_mate"}
 CENTRE_PUSH = re.compile("[de][1-8]")  # captures have an x after the first letter
 
 
@@ -46,8 +48,11 @@ class Theme:
     opening_played: int
 
 
-def find_themes(games: list[GameFacts]) -> list[Theme]:
-    """Return the themes that come up often enough to study, the costliest first."""
+def find_themes(games: list[GameFacts], shown: Collection[tuple[str, int]] = ()) -> list[Theme]:
+    """Return the themes that come up often enough to study, the costliest first.
+
+    The positions already `shown` elsewhere, by game and half-move, are not used as examples.
+    """
     cases, opponents = defaultdict(list), Counter()
     for facts in games:
         for move in facts.moves:
@@ -59,9 +64,9 @@ def find_themes(games: list[GameFacts]) -> list[Theme]:
         seen = {facts.game.id for facts, _ in found}
         if len(found) < MIN_CASES or len(seen) < MIN_OCCURRENCES:
             continue
-        allowed = sum(move.cause.key in ("hanging", "allowed_tactic", "allowed_mate") for _, move in found)
-        examples = worst_per_game(games, lambda move: theme_of(move) == name)[:EXAMPLES]
-        theme = Theme(name, len(found) - allowed, allowed, len(seen), opponents[name], examples, *_opening(games, seen))
+        allowed = sum(move.cause.key in ALLOWED for _, move in found)
+        fresh = worst_per_game(games, lambda move: theme_of(move) == name and (move.game.id, move.ply) not in shown)
+        theme = Theme(name, len(found) - allowed, allowed, len(seen), opponents[name], fresh[:EXAMPLES], *_opening(games, seen))
         themes.append((sum(move.loss for _, move in found), theme))
     themes.sort(key=lambda pair: pair[0], reverse=True)
     return [theme for _, theme in themes]
@@ -74,9 +79,7 @@ def theme_of(move: MoveFact) -> str | None:
     if move.cause.tactic:
         return TACTICS.get(move.cause.tactic)
     if move.cause.key in QUIET:
-        if move.phase == "endgame":
-            return KING if "K" in (move.best[0], move.played[0]) else None
-        return CENTRE if CENTRE_PUSH.match(move.best) else None
+        return CENTRE if move.phase != "endgame" and CENTRE_PUSH.match(move.best) else None
     return CAUSES.get(move.cause.key)
 
 
@@ -84,7 +87,7 @@ def _opening(games: list[GameFacts], seen: set[str]) -> tuple[tuple[str, str] | 
     """Return the opening in which the theme comes up more often than elsewhere, beyond luck."""
     played = defaultdict(set)
     for facts in games:
-        if facts.opening:
+        if facts.opening and facts.opening.family:
             played[facts.opening.family, "White" if facts.game.player_is_white else "Black"].add(facts.game.id)
     best, least = (None, 0, 0), LUCK
     for opening, ids in played.items():
