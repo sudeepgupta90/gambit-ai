@@ -16,6 +16,7 @@ from gambit_ai.learning import (
 )
 from gambit_ai.lines import COSTLY, LINE_GAMES, LINE_PLIES, MIN_COSTLY, MIN_REACHED, Leak, find_leaks
 from gambit_ai.markdown import table
+from gambit_ai.paths import PLAN_BY_MOVE, Lesson
 from gambit_ai.patterns import (
     AHEAD,
     EARLY_RESIGNATION,
@@ -413,6 +414,9 @@ def _openings(context: Context, games: int) -> list[str]:
         rows.append(line(row, name))
         rows += [line(variation, f"- {variation.name}") for variation in row.variations]
         blocks += [f"### {name}", "\n".join(_opening(row, games))]
+        for variation in row.variations:
+            if variation.lesson:
+                blocks += [f"#### Learn the {variation.name}", "\n".join(_lesson(variation.lesson, variation.score.games))]
     return [
         "## Openings",
         f"Openings and variations you played in at least {OPENING_GAMES} games. The opening here means your first "
@@ -461,6 +465,25 @@ def _opening(row: OpeningRow, games: int) -> list[str]:
         line = detail.line
         lines.append(f"- **Line you repeated most:** {line.label} ({_games(line.games)}, score {_percent(line)})")
     return lines
+
+
+def _lesson(lesson: Lesson, games: int) -> list[str]:
+    path, fix = lesson.path, lesson.fix
+    idea = path.idea
+    if path.plan:
+        idea += f" You played ...{path.plan} by move {PLAN_BY_MOVE} in {lesson.plan_games} of your {_games(games)}."
+    parts = [
+        ("The idea", idea),
+        ("Line to know", path.line),
+        ("Watch out", path.watch_out),
+        ("Practise", f"solve 10 of [these puzzles]({path.puzzles})."),
+        ("Model game", f"{path.model_game}."),
+    ]
+    if fix:
+        board = f"[this position]({_board(fix.fen, fix.white)})"
+        change = f"you have gone wrong with {fix.played} in {board}, which comes after {fix.moves}. Play {fix.better} there."
+        parts.insert(2, ("Move to change", change))
+    return [f"- **{title}:** {text}" for title, text in parts]
 
 
 def _habit(habit: Pattern, played: int, in_all_games: int, games: int) -> str:

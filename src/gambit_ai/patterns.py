@@ -8,6 +8,7 @@ from statistics import mean
 
 from gambit_ai.facts import GameFacts, MoveFact
 from gambit_ai.lines import common_line
+from gambit_ai.paths import Lesson, find_lesson
 from gambit_ai.scoring import LAST_OPENING_MOVE, MISTAKE, accuracy
 from gambit_ai.tactics import Cause
 
@@ -99,6 +100,7 @@ class OpeningRow:
     ended: int  # before the player's first move after the opening
     variations: list["OpeningRow"]
     detail: "OpeningDetail | None"  # for whole openings only
+    lesson: Lesson | None = None  # for the variations that have one
 
 
 @dataclass(frozen=True)
@@ -330,7 +332,9 @@ def _openings(games: list[GameFacts]) -> list[OpeningRow]:
             if facts.opening.variation:
                 variations[facts.opening.variation].append(facts)
         shown = [
-            _opening_row(colour, name, chosen) for name, chosen in variations.items() if len(chosen) >= OPENING_GAMES
+            replace(_opening_row(colour, name, chosen), lesson=find_lesson(colour, family, name, chosen))
+            for name, chosen in variations.items()
+            if len(chosen) >= OPENING_GAMES
         ]
         shown.sort(key=lambda row: (-row.score.games, row.name))
         others = [g for key, group in families.items() if key != (colour, family) for g in group]
