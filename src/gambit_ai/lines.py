@@ -5,8 +5,8 @@ from dataclasses import dataclass
 from statistics import mean
 
 from gambit_ai.facts import GameFacts, MoveFact
+from gambit_ai.scoring import LAST_OPENING_MOVE
 
-LAST_MOVE = 12
 COSTLY = 5  # points of win chance; the engine only takes a deeper look at moves that lose this much
 MIN_REACHED = 3
 MIN_COSTLY = 2  # games; a single one is no habit
@@ -32,7 +32,7 @@ def find_leaks(games: list[GameFacts]) -> list[Leak]:
     visits = defaultdict(list)
     for facts in games:
         for move in facts.moves:
-            if move.move_number <= LAST_MOVE:
+            if move.move_number <= LAST_OPENING_MOVE:
                 # Without the move counters, but with castling and en passant rights.
                 position = " ".join(move.fen.split()[:4])
                 visits[position, facts.game.player_is_white].append((facts, move))

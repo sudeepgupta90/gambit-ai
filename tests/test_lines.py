@@ -53,10 +53,10 @@ def test_the_same_board_with_colours_swapped_is_another_position():
     assert find_leaks(games) == []
 
 
-def test_only_the_first_twelve_moves_count():
+def test_only_the_first_ten_moves_count():
     shuffle = "Nf3 Nf6 Ng1 Ng8 " * 6
-    assert find_leaks([played(n, shuffle + "e4", {24: 9.0}) for n in range(3)]) == []
-    leaks = find_leaks([played(n, shuffle + "e4", {22: 9.0}) for n in range(3)])
+    assert find_leaks([played(n, shuffle + "e4", {20: 9.0}) for n in range(3)]) == []
+    leaks = find_leaks([played(n, shuffle + "e4", {18: 9.0}) for n in range(3)])
     assert len(leaks) == 1
 
 
