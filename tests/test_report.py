@@ -3,6 +3,7 @@ from datetime import datetime
 from gambit_ai.chesscom import Game
 from gambit_ai.facts import GameFacts, MoveFact
 from gambit_ai.report import render
+from gambit_ai.tactics import Cause
 
 
 def timestamp(day):
@@ -38,19 +39,20 @@ def fact(**overrides):
         loss=0.0,
         phase="middlegame",
         seconds_spent=20.0,
-        best_gain=0,
-        reply_gain=0,
-        best_is_break=False,
+        cause=None,
+        chance=None,
     )
     return MoveFact(**fields | overrides)
 
 
-def facts(*moves, number=1, final_win_chance=50.0, **game_overrides):
-    return GameFacts(game(number, **game_overrides), list(moves), final_win_chance, players_turn=False)
+def facts(*moves, opponent=(), number=1, final_win_chance=50.0, **game_overrides):
+    return GameFacts(
+        game(number, **game_overrides), list(moves), list(opponent), final_win_chance, players_turn=False
+    )
 
 
 def hanging(count, loss=12.4):
-    return [fact(loss=loss, reply_gain=3) for _ in range(count)]
+    return [fact(loss=loss, cause=Cause("hanging")) for _ in range(count)]
 
 
 def report(*games, notices=()):
@@ -80,9 +82,28 @@ def test_win_chance_is_explained_before_it_is_used():
     assert text.lower().index("win chance is") == text.lower().index("win chance")
 
 
-def test_pattern_shows_count_and_opportunities():
-    quiet = [fact() for _ in range(39)]
-    assert "21 of 60 moves you played" in report(facts(*hanging(21), *quiet))
+def test_pattern_compares_the_player_with_the_opponents():
+    text = report(facts(*hanging(21), opponent=hanging(8)))
+    assert "**You 21 times, your opponents 8 times.**" in text
+    assert "your opponents once.**" in report(facts(*hanging(5), opponent=hanging(1)))
+
+
+def test_named_tactics_need_five_cases():
+    def missed(name, count):
+        return [fact(loss=12.0, cause=Cause("missed_tactic", name)) for _ in range(count)]
+
+    text = report(facts(*missed("fork", 6), *missed("pin", 4), *missed(None, 10)))
+    assert "By kind: fork 6, other 14." in text
+    assert "By kind" not in report(facts(*missed("pin", 4), *missed(None, 10)))
+
+
+def test_chances_show_a_percentage_only_from_twenty():
+    def forks(found, missed):
+        return [fact(chance="fork", loss=loss, ply=n, best_uci=f"a1a{n % 7 + 2}")
+                for n, loss in enumerate([0.0] * found + [20.0] * missed)]
+
+    text = report(facts(*forks(12, 8), opponent=forks(5, 14)))
+    assert "| Fork | 12 of 20 (60%) | 5 of 19 |" in text
 
 
 def test_pattern_shows_average_loss_per_game():
@@ -90,9 +111,8 @@ def test_pattern_shows_average_loss_per_game():
     assert "costs you 30 win-chance points per game" in text
 
 
-def test_overlap_and_time_caveats_are_present():
+def test_time_caveat_is_present():
     text = report(facts(*hanging(5)))
-    assert "One move can count in more than one pattern." in text
     assert "Fast moves are often the easy ones, so this shows a link, not a cause." in text
 
 
@@ -165,7 +185,7 @@ def test_openings():
 
 def test_hanging_is_about_material_won_not_who_is_ahead():
     text = report(facts(*hanging(5)))
-    assert "let your opponent win material worth at least 2 pawns more than you had just taken" in text
+    assert "your opponent could take material at once and come out at least 2 pawns' worth ahead" in text
 
 
 def test_heading_names_the_player():
@@ -177,6 +197,9 @@ def test_time_class_is_named_when_chosen():
     assert "No blitz games to report from the last 30 days." in render([], 30, [], "Alice", "blitz")
 
 
-def test_report_says_how_much_the_patterns_cover():
-    text = report(facts(*hanging(5), *[fact(loss=20.0) for _ in range(15)]))
-    assert "These kinds of mistake, common or rare, cover 5 of your 20 mistakes. The other 15 fit none of them yet." in text
+def test_report_says_how_many_mistakes_have_no_named_cause():
+    pawns = [fact(loss=20.0, cause=Cause("pawn"))] * 9
+    others = [fact(loss=20.0, cause=Cause("no_material"))] * 6
+    text = report(facts(*hanging(5), *pawns, *others))
+    assert "5 of your 20 mistakes have one of these causes." in text
+    assert "9 came down to about a pawn, and 6 changed no material" in text

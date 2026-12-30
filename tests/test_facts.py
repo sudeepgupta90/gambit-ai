@@ -7,6 +7,7 @@ import pytest
 from gambit_ai.chesscom import Game
 from gambit_ai.facts import derive
 from gambit_ai.store import PositionEval
+from gambit_ai.tactics import Cause
 
 
 def game(moves, **overrides):
@@ -25,14 +26,17 @@ def game(moves, **overrides):
     return Game(**fields | overrides)
 
 
-def evals(game, cps={}, bests={}):
+def evals(game, cps={}, bests={}, lines={}, seconds={}):
     """One evaluation per position. By default it is level and the best move is not the one played."""
     parsed = chess.pgn.read_game(io.StringIO(game.pgn))
     board = parsed.board()
     result = []
     for ply, played in enumerate([*parsed.mainline_moves(), None]):
         other = next((move.uci() for move in board.legal_moves if move != played), None)
-        result.append(PositionEval(ply, 12, cps.get(ply, 0), bests.get(ply, other)))
+        line = lines.get(ply) or ((bests.get(ply, other),) if other else ())
+        result.append(
+            PositionEval(ply, 12, cps.get(ply, 0), line[0] if line else None, line, None, seconds.get(ply, 0))
+        )
         if played:
             board.push(played)
     return result
@@ -100,33 +104,47 @@ def test_daily_time_control():
     assert fact.seconds_spent is None
 
 
-def test_hanging_queen():
-    played = game("1. e4 e5 2. Qh5 Nc6 3. Qxe5+")
+def test_mistakes_have_a_cause_and_other_moves_do_not():
+    played = game("1. e4 e5 2. Qh5 Nc6 3. Qxe5+ Nxe5")
+    lines = {4: ("h5d1", "g8f6"), 5: ("c6e5", "d2d4", "a7a6")}
 
-    facts = moves_of(played, bests={5: "c6e5"})
+    *_, fine, mistake = derive(played, evals(played, cps={5: 900}, lines=lines)).moves
 
-    assert facts[2].played == "Qxe5+"
-    assert facts[2].reply_gain == 8
-
-
-def test_best_capture():
-    played = game("1. e4 e5 2. Qh5 Nf6 3. a3 a6", player_is_white=False)
-
-    fact = moves_of(played, bests={5: "f6h5"})[-1]
-
-    assert (fact.best, fact.best_uci, fact.best_gain, fact.best_is_break) == ("Nxh5", "f6h5", 9, False)
+    assert fine.cause is None
+    assert mistake.cause == Cause("hanging")
 
 
-def test_best_pawn_break():
-    fact = moves_of(game("1. d4 d5 2. a3"), bests={2: "c2c4"})[-1]
+def test_not_recapturing_has_its_own_cause():
+    trade = game("1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Bxc6 Nf6", player_is_white=False)
 
-    assert (fact.best, fact.best_gain, fact.best_is_break) == ("c4", 0, True)
+    facts = derive(trade, evals(trade, cps={8: 900}, lines={7: ("d7c6", "a2a3"), 8: ("b1c3",)}))
+
+    assert facts.moves[-1].cause == Cause("missed_recapture")
 
 
-def test_no_reply_after_the_game_ends():
-    mate = game("1. f3 e5 2. g4 Qh4#", player_is_white=False)
+def test_chances_are_recorded_for_both_players():
+    played = game("1. e4 e5 2. Qh5 Nc6 3. Qxe5+ Nge7", player_is_white=False)
+    lines = {5: ("c6e5", "d2d4", "a7a6")}
 
-    assert moves_of(mate)[-1].reply_gain == 0
+    facts = derive(played, evals(played, cps={5: 900}, lines=lines, seconds={5: -100}))
+
+    assert facts.moves[-1].chance == "hanging piece"
+    assert [m.chance for m in facts.opponent_moves] == [None, None, None]
+
+
+def test_opponent_moves_are_from_the_opponents_view():
+    played = game("1. e4 e5 2. Nf3", player_is_white=True)
+
+    [reply] = derive(played, evals(played, cps={2: 300})).opponent_moves
+
+    assert (reply.played, reply.win_before) == ("e5", 50)
+    assert reply.loss == pytest.approx(25.11, abs=0.01)
+
+
+def test_each_player_has_their_own_clock():
+    played = game("1. e4 {[%clk 0:15:05]} e5 {[%clk 0:14:00]} 2. Nf3 {[%clk 0:15:00]} Nc6 {[%clk 0:13:50]}")
+
+    assert [m.seconds_spent for m in derive(played, evals(played)).opponent_moves] == [70, 20]
 
 
 def test_player_as_black_gets_black_moves():
@@ -149,33 +167,6 @@ def test_time_added_by_the_opponent_is_unknown_not_negative():
     played = game("1. e4 {[%clk 0:15:05]} e5 2. Nf3 {[%clk 0:15:30]}")
 
     assert [fact.seconds_spent for fact in moves_of(played)] == [5, None]
-
-
-def test_recapturing_in_an_even_trade_wins_nothing():
-    trade = game("1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Bxc6 Nf6", player_is_white=False)
-
-    assert moves_of(trade, bests={7: "d7c6"})[-1].best_gain == 0
-
-
-def test_recapturing_after_a_bad_capture_wins_the_difference():
-    grab = game("1. e4 e5 2. Qh5 Nc6 3. Qxe5+ Be7", player_is_white=False)
-
-    assert moves_of(grab, bests={5: "c6e5"})[-1].best_gain == 8
-
-
-def test_capturing_elsewhere_after_a_capture_counts_in_full():
-    fact = moves_of(game("1. e4 d5 2. Qh5 dxe4 3. a3"), bests={4: "h5h7"})[-1]
-
-    assert fact.best_gain == 1 - 9  # Qxh7 takes a pawn and Rxh7 takes the queen
-
-
-def test_losing_a_new_queen_costs_only_the_pawn():
-    pgn = '[SetUp "1"]\n[FEN "7r/P7/1K6/8/8/8/8/6k1 w - - 0 1"]\n\n1. a8=Q *'
-    promotion = game("", pgn=pgn)
-
-    [fact] = moves_of(promotion, bests={1: "h8a8"})
-
-    assert fact.reply_gain == 1
 
 
 @pytest.mark.parametrize("player_is_white, players_turn", [(True, False), (False, True)])

@@ -1,15 +1,15 @@
 """Find the patterns that repeat across games."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from itertools import groupby
 from statistics import mean
 
 from gambit_ai.facts import GameFacts, MoveFact
+from gambit_ai.scoring import MISTAKE
+from gambit_ai.tactics import Cause
 
-MISTAKE = 10
-BREAK_LOSS = 5
-MATERIAL = 2
+FOUND = 5  # a chance counts as found when the move loses less than this
 MIN_OCCURRENCES = 5
 EXAMPLES = 3
 WINNING = 80
@@ -23,14 +23,39 @@ TIME_BUCKETS = [
 ]
 
 
+TITLES = {
+    "allowed_mate": "Allowed a forced mate",
+    "missed_mate": "Missed a forced mate",
+    "hanging": "Left material hanging",
+    "allowed_tactic": "Allowed a tactic",
+    "missed_material": "Missed free material",
+    "missed_tactic": "Missed a tactic",
+    "missed_recapture": "Did not take back",
+    "missed_break": "Missed pawn break",
+}
+
+
 @dataclass(frozen=True)
 class Pattern:
     key: str
     title: str
     occurrences: int
-    opportunities: int
+    opponents: int  # how often the opponents did the same
     total_loss: float
+    tactics: list[tuple[str, int]]  # named ones only, most common first
     examples: list[MoveFact]
+
+
+@dataclass(frozen=True)
+class Chances:
+    """Chances to win material or mate. Those neither found nor missed were partly found."""
+
+    kind: str
+    found: int
+    missed: int
+    total: int
+    opponents_found: int
+    opponents_total: int
 
 
 @dataclass(frozen=True)
@@ -52,7 +77,8 @@ class OpeningRow:
 @dataclass(frozen=True)
 class Context:
     mistakes: int
-    covered_mistakes: int  # those that fit a pattern
+    about_a_pawn: int  # mistakes with no named cause that cost about a pawn
+    no_material: int  # mistakes with no named cause and no material change
     reached_winning: int
     winning_not_won: int
     resignations: int
@@ -63,34 +89,41 @@ class Context:
 
 
 def find_patterns(games: list[GameFacts]) -> tuple[list[Pattern], list[Pattern]]:
-    """Return the patterns worth ranking, costliest first, and the rare ones."""
-    moves = [move for game in games for move in game.moves]
-    best_wins_material = [m for m in moves if m.best_gain >= MATERIAL]
-    breaks = [run for game in games for run in _break_runs(game.moves)]
-    patterns = [
-        _pattern(
-            "hanging",
-            "Left material hanging",
-            [m for m in moves if m.loss >= MISTAKE and m.reply_gain >= MATERIAL],
-            len(moves),
-        ),
-        _pattern(
-            "missed_material",
-            "Missed winning material",
-            [m for m in best_wins_material if m.loss >= MISTAKE],
-            len(best_wins_material),
-        ),
-        _pattern(
-            "missed_break",
-            "Missed pawn break",
-            [worst for worst in breaks if worst.loss >= BREAK_LOSS],
-            len(breaks),
-        ),
-    ]
+    """Return the causes worth ranking, costliest first, and the rare ones."""
+    mine, theirs = defaultdict(list), Counter()
+    for game in games:
+        for move in game.moves:
+            if move.cause:
+                mine[move.cause.key].append(move)
+        theirs.update(move.cause.key for move in game.opponent_moves if move.cause)
+    patterns = [_pattern(key, title, mine[key], theirs[key]) for key, title in TITLES.items()]
     patterns.sort(key=lambda p: p.total_loss, reverse=True)
     ranked = [p for p in patterns if p.occurrences >= MIN_OCCURRENCES]
     rare = [p for p in patterns if p.occurrences < MIN_OCCURRENCES]
     return ranked, rare
+
+
+def find_chances(games: list[GameFacts]) -> list[Chances]:
+    """Count the chances each side had, most common kind first."""
+    mine = Counter(chance for game in games for chance in _chances(game.moves))
+    theirs = Counter(chance for game in games for chance in _chances(game.opponent_moves))
+    kinds = {kind for kind, _ in mine | theirs}
+
+    def total(counts: Counter, kind: str) -> int:
+        return sum(count for (name, _), count in counts.items() if name == kind)
+
+    rows = [
+        Chances(
+            kind,
+            mine[kind, "found"],
+            mine[kind, "missed"],
+            total(mine, kind),
+            theirs[kind, "found"],
+            total(theirs, kind),
+        )
+        for kind in kinds
+    ]
+    return sorted(rows, key=lambda row: (-row.total - row.opponents_total, row.kind))
 
 
 def summarise(games: list[GameFacts]) -> Context:
@@ -101,9 +134,8 @@ def summarise(games: list[GameFacts]) -> Context:
     resigned = [g for g in games if g.game.player_result == "resigned"]
     return Context(
         mistakes=len(mistakes),
-        covered_mistakes=sum(
-            m.reply_gain >= MATERIAL or m.best_gain >= MATERIAL or m.best_is_break for m in mistakes
-        ),
+        about_a_pawn=sum(m.cause == Cause("pawn") for m in mistakes),
+        no_material=sum(m.cause == Cause("no_material") for m in mistakes),
         reached_winning=len(winning),
         winning_not_won=sum(g.game.score < 1 for g in winning),
         resignations=len(resigned),
@@ -120,9 +152,11 @@ def summarise(games: list[GameFacts]) -> Context:
     )
 
 
-def _pattern(key: str, title: str, found: list[MoveFact], opportunities: int) -> Pattern:
-    total_loss = sum(m.loss for m in found)
-    return Pattern(key, title, len(found), opportunities, total_loss, _examples(found))
+def _pattern(key: str, title: str, found: list[MoveFact], opponents: int) -> Pattern:
+    tactics = Counter(m.cause.tactic for m in found if m.cause.tactic)
+    return Pattern(
+        key, title, len(found), opponents, sum(m.loss for m in found), tactics.most_common(), _examples(found)
+    )
 
 
 def _examples(found: list[MoveFact]) -> list[MoveFact]:
@@ -142,18 +176,19 @@ def _reached_winning(facts: GameFacts) -> bool:
     return on_last_turn or any(m.win_before >= WINNING for m in facts.moves)
 
 
-def _break_runs(moves: list[MoveFact]) -> list[MoveFact]:
-    """Treat the same break, best on consecutive turns, as one chance.
-
-    Returns the costliest move of each run.
-    """
-    breaks = (m.best_uci if m.best_is_break else None for m in moves)
-    runs = groupby(zip(breaks, moves), key=lambda pair: pair[0])
-    return [
-        max((move for _, move in run), key=lambda m: m.loss)
-        for best_uci, run in runs
-        if best_uci is not None
-    ]
+def _chances(moves: list[MoveFact]) -> list[tuple[str, str]]:
+    """Kind and outcome of each chance. The same best move on consecutive turns is one chance."""
+    chances = []
+    for (kind, _), run in groupby(moves, key=lambda m: (m.chance, m.best_uci)):
+        if kind is None:
+            continue
+        losses = [move.loss for move in run]
+        if losses[-1] < FOUND:
+            outcome = "found"
+        else:
+            outcome = "missed" if max(losses) >= MISTAKE else "partly"
+        chances.append((kind, outcome))
+    return chances
 
 
 def _rate(label: str, moves: list[MoveFact]) -> Rate:

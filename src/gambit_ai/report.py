@@ -3,9 +3,10 @@
 from datetime import datetime
 
 from gambit_ai.facts import GameFacts, MoveFact
-from gambit_ai.patterns import MIN_OCCURRENCES, Context, Pattern, Rate, find_patterns, summarise
+from gambit_ai.patterns import MIN_OCCURRENCES, Chances, Context, Pattern, Rate, find_chances, find_patterns, summarise
 
 RESIGNATIONS_SHOWN = 5
+MIN_FOR_PERCENT = 20
 
 INTRO = (
     "Win chance is the computer's estimate of how good your position is, "
@@ -13,20 +14,15 @@ INTRO = (
     "A mistake is a move that drops it by 10 points or more. "
     "The number after each example move, like (-12), is the points it dropped."
 )
-# For each pattern: what it means, and what its count is out of.
-PATTERNS = {
-    "hanging": (
-        "A mistake that let your opponent win material worth at least 2 pawns more than you had just taken.",
-        "moves you played",
-    ),
-    "missed_material": (
-        "A mistake where the best move would have won material (2 pawns' worth or more, beyond an even trade).",
-        "chances to win material",
-    ),
-    "missed_break": (
-        "The best move was a pawn move attacking an enemy pawn. Missing it cost 5 points or more.",
-        "chances to play such a move",
-    ),
+CAUSES = {
+    "allowed_mate": "After your move, your opponent could force checkmate.",
+    "missed_mate": "You could have forced checkmate, and your move gave that up.",
+    "hanging": "After your move, your opponent could take material at once and come out at least 2 pawns' worth ahead.",
+    "allowed_tactic": "Your move let your opponent win at least 2 pawns' worth of material within a few moves.",
+    "missed_material": "You could have taken at least 2 pawns' worth of material at once.",
+    "missed_tactic": "You could have won at least 2 pawns' worth of material within a few moves.",
+    "missed_recapture": "Your opponent had just taken something, and you should have taken back.",
+    "missed_break": "The best move was a pawn move attacking an enemy pawn.",
 }
 PHASES = {
     "opening": "Opening (up to move 10)",
@@ -48,6 +44,7 @@ def render(games: list[GameFacts], days: int, notices: list[str], username: str,
             _header(games, kind),
             *notes,
             *_patterns(games, context),
+            *_chances(find_chances(games)),
             *_winning(context),
             *_resignations(context),
             *_rates("Mistakes by game phase", context.phases, PHASES),
@@ -76,12 +73,10 @@ def _date(timestamp: int) -> str:
 
 def _patterns(games: list[GameFacts], context: Context) -> list[str]:
     ranked, rare = find_patterns(games)
-    blocks = ["## What costs you most", INTRO]
+    blocks = ["## What costs you most", INTRO + " Each mistake is counted under one cause."]
     for rank, pattern in enumerate(ranked, start=1):
         blocks += _pattern(rank, pattern, len(games))
-    if ranked:
-        blocks.append("One move can count in more than one pattern.")
-    else:
+    if not ranked:
         blocks.append(
             "Nothing repeated often enough to rank "
             f"(a pattern needs {MIN_OCCURRENCES} or more cases)."
@@ -89,25 +84,54 @@ def _patterns(games: list[GameFacts], context: Context) -> list[str]:
     if rare:
         blocks.append(f"Too few to rank: {', '.join(p.title for p in rare)} "
             f"(fewer than {MIN_OCCURRENCES} cases each).")
-    uncovered = context.mistakes - context.covered_mistakes
-    if uncovered:
+    unnamed = context.about_a_pawn + context.no_material
+    if unnamed:
         blocks.append(
-            f"These kinds of mistake, common or rare, cover {context.covered_mistakes} of your {context.mistakes} mistakes. "
-            f"The other {uncovered} fit none of them yet."
+            f"{context.mistakes - unnamed} of your {context.mistakes} mistakes have one of these causes. "
+            f"Of the rest, {context.about_a_pawn} came down to about a pawn, and {context.no_material} changed "
+            "no material, such as a poor plan or a weakened king. This report cannot explain those yet."
         )
     return blocks
 
 
 def _pattern(rank: int, pattern: Pattern, games: int) -> list[str]:
-    meaning, out_of = PATTERNS[pattern.key]
     per_game = pattern.total_loss / games
     points = "less than 1" if per_game < 0.5 else f"{per_game:.0f}"
-    return [
+    blocks = [
         f"### {rank}. {pattern.title}",
-        meaning,
-        f"**{pattern.occurrences} of {pattern.opportunities} {out_of}.** "
+        CAUSES[pattern.key],
+        f"**You {_times(pattern.occurrences)}, your opponents {_times(pattern.opponents)}.** "
         f"It costs you {points} win-chance points per game.",
-        "\n".join(_example(move) for move in pattern.examples),
+    ]
+    named = [(name, count) for name, count in pattern.tactics if count >= MIN_OCCURRENCES]
+    if named:
+        other = pattern.occurrences - sum(count for _, count in named)
+        kinds = [f"{name} {count}" for name, count in named] + ([f"other {other}"] if other else [])
+        blocks.append(f"By kind: {', '.join(kinds)}.")
+    return [*blocks, "\n".join(_example(move) for move in pattern.examples)]
+
+
+def _times(count: int) -> str:
+    return "once" if count == 1 else f"{count} times"
+
+
+def _chances(chances: list[Chances]) -> list[str]:
+    if not chances:
+        return []
+
+    def rate(found: int, total: int) -> str:
+        return f"{found} of {total}" + (f" ({found / total:.0%})" if total >= MIN_FOR_PERCENT else "")
+
+    rows = [
+        f"| {row.kind.capitalize()} | {rate(row.found, row.total)} "
+        f"| {rate(row.opponents_found, row.opponents_total)} |"
+        for row in chances
+    ]
+    return [
+        "## Chances to win material or mate",
+        "Positions where one move was clearly best and won at least 2 pawns' worth of material, or forced "
+        "checkmate. Your opponents are usually rated close to you, so they show what is normal.",
+        "\n".join(["| Chance | You found | Opponents found |", "|---|---|---|", *rows]),
     ]
 
 
