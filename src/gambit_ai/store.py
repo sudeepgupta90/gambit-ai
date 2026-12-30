@@ -2,7 +2,7 @@
 
 import json
 import sqlite3
-from dataclasses import asdict, astuple, dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from gambit_ai.chesscom import Game
@@ -14,10 +14,13 @@ class PositionEval:
     depth: int
     cp: int  # from the side to move's view
     best: str | None  # UCI; None when the game is over
+    line: tuple[str, ...] = ()  # the best play for both sides, UCI, starting with `best`
+    mate: int | None = None  # moves to a forced mate; negative if the side to move gets mated
 
 
 # Chess.com usernames ignore case. Each player has their own view of a game,
 # so games are keyed by username as well as id.
+SCHEMA_VERSION = 2
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS games (
     username TEXT COLLATE NOCASE, id TEXT, end_time INTEGER, time_class TEXT, data TEXT,
@@ -28,7 +31,7 @@ CREATE TABLE IF NOT EXISTS final_months (
     PRIMARY KEY (username, year, month)
 );
 CREATE TABLE IF NOT EXISTS evals (
-    game_id TEXT, settings TEXT, ply INTEGER, depth INTEGER, cp INTEGER, best TEXT,
+    game_id TEXT, settings TEXT, ply INTEGER, depth INTEGER, cp INTEGER, best TEXT, line TEXT, mate INTEGER,
     PRIMARY KEY (game_id, ply)
 );
 """
@@ -38,7 +41,18 @@ class Store:
     def __init__(self, path: Path | str):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path)
-        self.db.executescript(SCHEMA)
+        self._prepare()
+
+    def _prepare(self) -> None:
+        """Create the tables, or bring an older database up to date."""
+        [version] = self.db.execute("PRAGMA user_version").fetchone()
+        if version > SCHEMA_VERSION:
+            self.db.close()
+            raise sqlite3.DatabaseError("this database was made by a newer version of gambit")
+        if version < 2:
+            # Version 1 had no engine lines, so its games need analysing again.
+            self.db.execute("DROP TABLE IF EXISTS evals")
+        self.db.executescript(f"{SCHEMA} PRAGMA user_version = {SCHEMA_VERSION};")
 
     def __enter__(self) -> "Store":
         return self
@@ -72,14 +86,17 @@ class Store:
         with self.db:
             self.db.execute("DELETE FROM evals WHERE game_id = ?", (game_id,))
             self.db.executemany(
-                "INSERT INTO evals VALUES (?, ?, ?, ?, ?, ?)",
-                [(game_id, settings, *astuple(e)) for e in evals],
+                "INSERT INTO evals VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                [(game_id, settings, e.ply, e.depth, e.cp, e.best, " ".join(e.line), e.mate) for e in evals],
             )
 
     def evals(self, game_id: str, settings: str) -> list[PositionEval] | None:
         """Return the game's evaluations made with these settings, or None if there are none."""
         rows = self.db.execute(
-            "SELECT ply, depth, cp, best FROM evals WHERE game_id = ? AND settings = ? ORDER BY ply",
+            "SELECT ply, depth, cp, best, line, mate FROM evals WHERE game_id = ? AND settings = ? ORDER BY ply",
             (game_id, settings),
         ).fetchall()
-        return [PositionEval(*row) for row in rows] or None
+        return [
+            PositionEval(ply, depth, cp, best, tuple(line.split()), mate)
+            for ply, depth, cp, best, line, mate in rows
+        ] or None

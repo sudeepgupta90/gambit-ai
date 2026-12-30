@@ -17,6 +17,7 @@ DEEP_DEPTH = 16
 COSTLY_LOSS = 5  # points of win chance that earn a move a deeper look
 MIN_PLIES = 10
 MATE_CP = 10000
+LINE_PLIES = 12  # half-moves kept of the engine's best line
 OPTIONS = {"Threads": 1, "Hash": 64}
 
 
@@ -39,11 +40,13 @@ class Engine:
         # Kills the process without waiting for a search, and is safe to call from another thread.
         self.engine.close()
 
-    def evaluate(self, board: chess.Board, depth: int) -> tuple[int, str | None]:
-        """Score for the side to move, and the best move."""
+    def evaluate(
+        self, board: chess.Board, depth: int
+    ) -> tuple[int, str | None, tuple[str, ...], int | None]:
+        """Score for the side to move, the best move, the line it starts, and moves to mate."""
         cp = _final_cp(board)
         if cp is not None:
-            return cp, None
+            return cp, None, (), None
         # A new `game` makes python-chess send ucinewgame.
         info = self.engine.analyse(board, chess.engine.Limit(depth=depth), game=self)
         score = info["score"].relative
@@ -51,7 +54,8 @@ class Engine:
             cp = MATE_CP if score > chess.engine.Cp(0) else -MATE_CP
         else:
             cp = score.score()
-        return cp, info["pv"][0].uci() if info.get("pv") else None
+        line = tuple(move.uci() for move in info.get("pv", [])[:LINE_PLIES])
+        return cp, line[0] if line else None, line, score.mate()
 
 
 def settings_key(engine_name: str) -> str:
@@ -100,8 +104,8 @@ def analyse_games(
     workers: int,
     progress=lambda done, total: None,
     engine_factory=Engine,
-) -> list[str]:
-    """Evaluate and store the games that need it. Return the IDs of games that failed."""
+) -> dict[str, str]:
+    """Evaluate and store the games that need it. Return the games that failed: ID and reason."""
     running = set()
     stopping = threading.Event()
 
@@ -121,7 +125,7 @@ def analyse_games(
 
     pool = ThreadPoolExecutor(max_workers=workers)
     pending = {}
-    failed = []
+    failed = {}
     try:
         # Even this engine starts in the pool: Ctrl-C while starting one here would leave it open.
         settings = settings_key(pool.submit(engine_name).result())
@@ -131,8 +135,8 @@ def analyse_games(
             game = pending[future]
             try:
                 store.save_evals(game.id, settings, future.result())
-            except (chess.engine.EngineError, TimeoutError, ValueError):
-                failed.append(game.id)
+            except (chess.engine.EngineError, TimeoutError, ValueError) as error:
+                failed[game.id] = str(error) or type(error).__name__
             del pending[future]
             progress(done, len(todo))
     except BaseException:

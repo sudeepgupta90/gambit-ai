@@ -110,7 +110,7 @@ def run(root, fetch, engines=None, args=(), now=NOW, install=None):
 
 
 def report_path(root, now=NOW):
-    return root / "data" / "reports" / f"{now.astimezone().date()}-alice-all.md"
+    return root / "data" / "reports" / f"{now.astimezone().date()}-alice-all-30-days.md"
 
 
 def test_report_is_printed_and_saved(root, chesscom, capsys):
@@ -306,9 +306,10 @@ def test_failed_games_are_mentioned(root, record, capsys):
 
     assert run(root, fetch, FakeEngines(on_evaluate=evaluate)) == 0
 
-    out = capsys.readouterr().out
-    assert "1 game could not be analysed and is not in this report." in out
-    assert "1 game," in out
+    captured = capsys.readouterr()
+    assert "1 game could not be analysed and is not in this report." in captured.out
+    assert "Could not analyse https://www.chess.com/game/live/2: crashed" in captured.err
+    assert "1 game," in captured.out
 
 
 def test_missing_engine_is_installed(root, chesscom, capsys):
@@ -444,4 +445,4 @@ def test_reports_for_other_players_do_not_replace_yours(root, chesscom):
     for name in ("alice", "Bob"):
         assert main(["report", "--username", name], root, chesscom, FakeEngines(), now=NOW) == 0
     names = {path.name.split("-", 3)[3] for path in (root / "data" / "reports").iterdir()}
-    assert names == {"alice-all.md", "bob-all.md"}
+    assert names == {"alice-all-30-days.md", "bob-all-30-days.md"}

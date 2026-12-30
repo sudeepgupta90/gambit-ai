@@ -19,6 +19,7 @@ from gambit_ai.report import render
 from gambit_ai.stockfish import EngineSetupError, find_stockfish, install_stockfish
 from gambit_ai.store import Store
 
+FAILURES_SHOWN = 5
 
 # The callback below keeps "report" a subcommand while it is the only one.
 app = typer.Typer(no_args_is_help=True, add_completion=False)
@@ -110,6 +111,8 @@ def _report(settings: Settings, root: Path, now: datetime, fetch, engine_factory
                 path = install(root)
             failed, key = _analyse(games, store, str(path), settings.workers, engine_factory)
             if failed:
+                for game_id, reason in list(failed.items())[:FAILURES_SHOWN]:
+                    _say(f"Could not analyse {game_id}: {reason}")
                 games_are = "game could not be analysed and is" if len(failed) == 1 else "games could not be analysed and are"
                 notices.append(f"{len(failed)} {games_are} not in this report.")
             # Games that failed, or were too short to analyse, have no evaluations.
@@ -119,7 +122,7 @@ def _report(settings: Settings, root: Path, now: datetime, fetch, engine_factory
                     facts.append(derive(game, evals))
 
     text = render(facts, settings.days, notices, settings.username, settings.time_class)
-    saved = root / "data" / "reports" / f"{now.astimezone().date()}-{settings.username.lower()}-{settings.time_class}.md"
+    saved = root / "data" / "reports" / f"{now.astimezone().date()}-{settings.username.lower()}-{settings.time_class}-{settings.days}-days.md"
     saved.parent.mkdir(parents=True, exist_ok=True)
     saved.write_text(text, encoding="utf-8")
     sys.stdout.write(text)
@@ -150,8 +153,8 @@ def _download(store: Store, username: str, since: datetime, now: datetime, fetch
     return None
 
 
-def _analyse(games, store: Store, path: str, workers: int, engine_factory) -> tuple[list[str], str]:
-    """Evaluate what is new. Return the failed games' IDs and the key the evaluations are stored under."""
+def _analyse(games, store: Store, path: str, workers: int, engine_factory) -> tuple[dict[str, str], str]:
+    """Evaluate what is new. Return the failed games with reasons, and the key the evaluations are stored under."""
     names = []
     starts = itertools.count()
 

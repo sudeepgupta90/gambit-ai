@@ -6,7 +6,7 @@ import pytest
 from gambit_ai.chesscom import parse_game
 from gambit_ai.store import PositionEval, Store
 
-EVALS = [PositionEval(0, 12, 30, "e2e4"), PositionEval(1, 16, -25, None)]
+EVALS = [PositionEval(0, 12, 30, "e2e4"), PositionEval(1, 16, -10000, "e7e5", ("e7e5", "d1h5"), -2)]
 
 
 @pytest.fixture
@@ -101,3 +101,36 @@ def test_data_survives_reopening(tmp_path, game):
         assert store.games("alice", 0) == [game]
         assert store.is_final("alice", 2026, 11)
         assert store.evals(game.id, "sf19 12/16") == EVALS
+
+
+def test_a_database_from_version_0_1_keeps_its_games_and_drops_old_evals(tmp_path, game):
+    path = tmp_path / "gambit.db"
+    with Store(path) as store:
+        store.save_month("alice", 2026, 11, [game], final=True)
+    old = sqlite3.connect(path)  # as 0.1 left it: no version, and evaluations without lines
+    old.executescript("""
+        DROP TABLE evals;
+        CREATE TABLE evals (game_id TEXT, settings TEXT, ply INTEGER, depth INTEGER, cp INTEGER, best TEXT,
+                            PRIMARY KEY (game_id, ply));
+        INSERT INTO evals VALUES ('g1', 'sf19 12/16', 0, 12, 30, 'e2e4');
+        PRAGMA user_version = 0;
+    """)
+    old.close()
+
+    with Store(path) as store:
+        assert store.games("alice", 0) == [game]
+        assert store.evals("g1", "sf19 12/16") is None
+        store.save_evals("g1", "sf19 12/16", EVALS)
+    with Store(path) as store:
+        assert store.evals("g1", "sf19 12/16") == EVALS
+
+
+def test_a_database_from_a_newer_version_is_refused(tmp_path):
+    path = tmp_path / "gambit.db"
+    Store(path).db.close()
+    newer = sqlite3.connect(path)
+    newer.execute("PRAGMA user_version = 99")
+    newer.close()
+
+    with pytest.raises(sqlite3.DatabaseError, match="newer version of gambit"):
+        Store(path)

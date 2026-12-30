@@ -5,7 +5,7 @@ import chess
 import chess.engine
 import pytest
 
-from gambit_ai.analysis import MIN_PLIES, Engine, analyse_games, evaluate_game, ply_count, settings_key
+from gambit_ai.analysis import LINE_PLIES, MIN_PLIES, Engine, analyse_games, evaluate_game, ply_count, settings_key
 from gambit_ai.chesscom import Game
 from gambit_ai.stockfish import find_stockfish
 from gambit_ai.store import PositionEval, Store
@@ -137,14 +137,14 @@ def test_finished_positions_do_not_use_the_engine(pgn, final_cp):
 def test_games_are_stored_and_not_analysed_again(store):
     engines, progress = FakeEngines(), []
     games = [game(1), game(2, SICILIAN)]
-    assert analyse(games, store, engines, workers=2, progress=lambda *p: progress.append(p)) == []
+    assert analyse(games, store, engines, workers=2, progress=lambda *p: progress.append(p)) == {}
     assert progress == [(1, 2), (2, 2)]
     assert len(store.evals(games[0].id, "Fake 1 12/16")) == 11
     assert engines.opened == engines.closed
 
     engines.calls.clear()
     progress.clear()
-    assert analyse(games, store, engines, progress=lambda *p: progress.append(p)) == []
+    assert analyse(games, store, engines, progress=lambda *p: progress.append(p)) == {}
     assert (engines.calls, progress) == ([], [])
 
 
@@ -202,14 +202,14 @@ def test_one_bad_game_does_not_stop_the_rest(store):
         return 0, None
 
     games = [game(1), game(2, SICILIAN), game(3, QUEENS)]
-    assert analyse(games, store, FakeEngines(fail_sicilian)) == [games[1].id]
+    assert analyse(games, store, FakeEngines(fail_sicilian)) == {games[1].id: "boom"}
     assert [store.evals(g.id, "Fake 1 12/16") is not None for g in games] == [True, False, True]
 
 
 @pytest.mark.parametrize("pgn", ["", "1. e4 e5 2. Ke3 Nc6"])
 def test_unreplayable_games_fail(store, pgn):
     games = [game(1, pgn), game(2)]
-    assert analyse(games, store, FakeEngines()) == [games[0].id]
+    assert list(analyse(games, store, FakeEngines())) == [games[0].id]
     assert store.evals(games[0].id, "Fake 1 12/16") is None
     assert store.evals(games[1].id, "Fake 1 12/16")
 
@@ -218,7 +218,7 @@ def test_short_games_are_skipped(store):
     engines, progress = FakeEngines(), []
     short = game(pgn="1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. c3 Nf6 5. d3")
     assert ply_count(short) == MIN_PLIES - 1
-    assert analyse([short], store, engines, progress=lambda *p: progress.append(p)) == []
+    assert analyse([short], store, engines, progress=lambda *p: progress.append(p)) == {}
     assert (engines.calls, progress) == ([], [])
 
 
@@ -240,11 +240,11 @@ def test_real_stockfish_is_repeatable():
 @pytest.mark.engine
 @needs_stockfish
 @pytest.mark.parametrize("fen, expected", [
-    ("6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1", (10000, "a1a8")),  # mates
-    ("7k/R7/8/8/8/8/8/1R4K1 b - - 0 1", (-10000, "h8g8")),  # gets mated
-    ("R5k1/5ppp/8/8/8/8/8/6K1 b - - 0 1", (-10000, None)),  # is mated
-    ("7k/5Q2/6K1/8/8/8/8/8 b - - 0 1", (0, None)),  # stalemate
-    ("7k/8/6K1/8/8/8/8/8 b - - 0 1", (0, None)),  # bare kings
+    ("6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1", (10000, "a1a8", ("a1a8",), 1)),  # mates
+    ("7k/R7/8/8/8/8/8/1R4K1 b - - 0 1", (-10000, "h8g8", ("h8g8", "b1b8"), -1)),  # gets mated
+    ("R5k1/5ppp/8/8/8/8/8/6K1 b - - 0 1", (-10000, None, (), None)),  # is mated
+    ("7k/5Q2/6K1/8/8/8/8/8 b - - 0 1", (0, None, (), None)),  # stalemate
+    ("7k/8/6K1/8/8/8/8/8 b - - 0 1", (0, None, (), None)),  # bare kings
 ])
 def test_real_stockfish_scores(fen, expected):
     with Engine(str(STOCKFISH)) as engine:
@@ -266,3 +266,14 @@ def test_interrupting_real_stockfish_does_not_hang(store):
         if thread.name.startswith("SimpleEngine"):
             thread.join(5)
             assert not thread.is_alive()
+
+
+@pytest.mark.engine
+@needs_stockfish
+def test_real_stockfish_gives_a_playable_line():
+    with Engine(str(STOCKFISH)) as engine:
+        cp, best, line, mate = engine.evaluate(chess.Board(), 12)
+    assert mate is None and line[0] == best and 4 <= len(line) <= LINE_PLIES
+    board = chess.Board()
+    for move in line:
+        board.push_uci(move)  # raises if illegal
