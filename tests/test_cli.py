@@ -1,5 +1,6 @@
 import logging
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 
 import chess.engine
@@ -7,6 +8,7 @@ import pytest
 
 from gambit_ai.chesscom import NetworkError, UnknownPlayer
 from gambit_ai.cli import main
+from gambit_ai.focus import Focus
 from gambit_ai.stockfish import EngineSetupError
 
 NOW = datetime(2026, 12, 30, 12, tzinfo=timezone.utc)
@@ -581,3 +583,135 @@ def test_a_game_asked_for_is_not_called_the_latest_after_a_failure(root, record,
     output = capsys.readouterr()
     assert "/live/1\n" in output.out
     assert "latest" not in output.err
+
+
+def run_plan(root, fetch, *args, now=NOW, engines=None):
+    return main(["plan", *args], root=root, fetch=fetch, engine_factory=engines or FakeEngines(), now=now)
+
+
+def plan_path(root, now=NOW):
+    return root / "data" / "plans" / f"{now.astimezone().date()}-alice-all.md"
+
+
+@pytest.fixture
+def focuses(monkeypatch):
+    """The focus that the games would give; change the list to change it."""
+    focuses = [Focus("mistake", "hanging")]
+    monkeypatch.setattr("gambit_ai.cli.choose_focus", lambda points, ranked: focuses[0])
+    return focuses
+
+
+HANGING, WINS = "Stop leaving things", "Turn winning positions into wins"
+
+
+def test_the_plan_is_printed_and_saved(root, chesscom, capsys):
+    assert run_plan(root, chesscom) == 0
+
+    out, err = capsys.readouterr()
+    assert out == plan_path(root).read_text()
+    assert out.startswith("# Study plan for alice") and "your 1 game of the last 180 days" in out
+    assert f"Plan saved to {plan_path(root)}" in err
+    assert not (root / "data" / "reports").exists()
+
+
+def test_the_plan_and_the_report_share_games_and_options(root, chesscom, capsys):
+    run(root, chesscom)
+    engines = FakeEngines()
+
+    assert run_plan(root, chesscom, "--days", "7", "--time-class", "blitz", "--workers", "1", engines=engines) == 0
+
+    assert engines.evaluations == 0
+    assert "no blitz games from the last 7 days" in capsys.readouterr().out
+
+
+def test_the_focus_is_kept_for_a_week(root, chesscom, capsys, focuses):
+    run_plan(root, chesscom)
+    focuses[0] = Focus("wins")
+    for days, expected in ((6, HANGING), (7, WINS)):
+        capsys.readouterr()
+        assert run_plan(root, chesscom, now=NOW + timedelta(days=days)) == 0
+        assert expected in capsys.readouterr().out
+
+
+def test_new_chooses_now_and_keeps_that(root, chesscom, capsys, focuses):
+    run_plan(root, chesscom)
+    focuses[0] = Focus("wins")
+    assert run_plan(root, chesscom, "--new") == 0
+    focuses[0] = None
+    capsys.readouterr()
+
+    run_plan(root, chesscom)
+
+    assert WINS in capsys.readouterr().out
+
+
+def test_new_without_anything_to_choose_forgets_the_old_focus(root, chesscom, capsys, focuses):
+    run_plan(root, chesscom)
+    focuses[0] = None
+    run_plan(root, chesscom, "--new")
+    capsys.readouterr()
+
+    run_plan(root, chesscom)
+
+    assert "Nothing stands out" in capsys.readouterr().out
+
+
+def test_each_player_and_time_class_has_its_own_focus(root, chesscom, capsys, focuses):
+    run_plan(root, chesscom)
+    focuses[0] = Focus("wins")
+    capsys.readouterr()
+    for args, expected in (
+        (["--username", "Bob"], WINS), (["--time-class", "rapid"], WINS), (["--username", "ALICE", "--days", "7"], HANGING),
+    ):
+        assert run_plan(root, chesscom, *args) == 0
+        assert expected in capsys.readouterr().out
+
+
+def test_a_damaged_focus_is_chosen_anew(root, chesscom, capsys, focuses):
+    run_plan(root, chesscom)
+    [stored] = (root / "data" / "plans").glob("*.json")
+    stored.write_text("{")
+    focuses[0] = Focus("wins")
+    capsys.readouterr()
+
+    assert run_plan(root, chesscom) == 0
+
+    assert WINS in capsys.readouterr().out
+
+
+def test_the_week_starts_on_the_local_date(root, chesscom, capsys, focuses, monkeypatch):
+    monkeypatch.setenv("TZ", "Asia/Tokyo")
+    time.tzset()
+    try:
+        run_plan(root, chesscom, now=datetime(2026, 12, 30, 23, 30, tzinfo=timezone.utc))
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+    assert "31 Dec 2026 to 6 Jan 2027" in capsys.readouterr().out
+
+
+def test_failed_games_are_mentioned_in_the_plan(root, record, capsys):
+    def fail(board):
+        raise chess.engine.EngineError("crashed")
+
+    assert run_plan(root, FakeChessCom({(2026, 12): [record(1)]}), engines=FakeEngines(on_evaluate=fail)) == 0
+
+    out = capsys.readouterr().out
+    assert "1 game could not be analysed and is not in this plan." in out
+
+
+def test_a_plan_that_cannot_be_saved_is_one_line(root, chesscom, capsys):
+    (root / "data" / "plans").write_text("a file, not a folder")
+
+    assert run_plan(root, chesscom) == 1
+
+    output = capsys.readouterr()
+    assert output.out == "" and "plans" in output.err.splitlines()[-1]
+
+
+def test_plan_help_lists_the_options(capsys):
+    assert main(["plan", "--help"]) == 0
+    text = capsys.readouterr().out
+    for option in ("--days", "--username", "--time-class", "--workers", "--new"):
+        assert option in text

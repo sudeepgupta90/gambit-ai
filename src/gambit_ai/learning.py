@@ -157,8 +157,7 @@ def _found_less(chances: Chances) -> bool:
 def _wins_given_away(games: list[GameFacts], context: Context) -> WinsGivenAway | None:
     if not _is_habit(context.winning_not_won, context.reached_winning):
         return None
-    mistakes = [_gave_win_away(g) for g in games if reached_winning(g) and g.game.score < 1]
-    mistakes = sorted((m for m in mistakes if m), key=lambda m: m.loss, reverse=True)
+    mistakes = turning_points(games)
     causes = Counter(m.cause.key for m in mistakes if m.cause and m.cause.key in TITLES)
     cause, count = max(causes.items(), key=lambda item: item[1], default=(None, 0))
     if count < MIN_OCCURRENCES:
@@ -174,6 +173,12 @@ def _wins_given_away(games: list[GameFacts], context: Context) -> WinsGivenAway 
         count,
         examples[0] if examples else None,
     )
+
+
+def turning_points(games: list[GameFacts]) -> list[MoveFact]:
+    """Return the mistake that gave each win away, costliest first."""
+    mistakes = [_gave_win_away(g) for g in games if reached_winning(g) and g.game.score < 1]
+    return sorted((m for m in mistakes if m), key=lambda m: m.loss, reverse=True)
 
 
 def _gave_win_away(facts: GameFacts) -> MoveFact | None:

@@ -4,7 +4,8 @@
 
 A personal chess coach that finds the recurring weaknesses in your own games and helps you fix them.
 
-> **Status:** version 0.2, early. One command reports on your recent games. Study plans are not built yet.
+> **Status:** early. It reports on your recent games, shows what decided a single game, and writes a study plan for the
+> week. It cannot tell you yet whether a weakness is shrinking.
 
 ## The idea
 
@@ -36,7 +37,11 @@ what to work on:
   change: the same move costing you 5 or more points of win chance in at least two games, with the move to play instead.
 - **Your games in numbers**: results by colour, and accuracy in the opening, middlegame and endgame.
 
-It cannot explain every mistake. The report says how many stay unexplained.
+`gambit plan` turns the report into a plan for one week, about 20 minutes a day, with one thing to work on: puzzles on
+Lichess, up to five positions from your own games with the answers at the end, one task for the week, and one habit for
+every game. With too few games to pick one thing, it gives a light general plan.
+
+The report cannot explain every mistake. It says how many stay unexplained.
 
 ## Install
 
@@ -71,6 +76,16 @@ Run it from the project folder:
 The options `--days`, `--username`, `--time-class` and `--workers` override the config file, for example
 `.venv/bin/gambit report --days 7 --time-class rapid`.
 
+For your study plan:
+
+```sh
+.venv/bin/gambit plan
+```
+
+It takes the same options as the report. The focus stays the same for seven days, even if you play more games. After that,
+the same command chooses again, and it may choose the same focus. Add `--new` to choose again sooner. Each username and
+time class has its own focus.
+
 To look at one game, give its Chess.com link, or nothing for your latest game:
 
 ```sh
@@ -81,9 +96,9 @@ It shows what decided the game (your opponent's costliest mistakes if you won, y
 a position you could still play), a label for each move worth a look (inaccuracy, mistake or blunder: a win chance lower
 by 5, 10 or 15 points, as on Lichess), and how both players did in each phase. Add `--all-moves` for every move.
 
-The first run of the report analyses about 15 games a minute on a four-core laptop, so 180 days can take half an hour if you play a
-lot. For a quick first look, use `--days 30`. Later runs only analyse new games. You can stop with
-Ctrl-C and run the command again to carry on.
+The first run of the report or the plan analyses about 15 games a minute on a four-core laptop, so 180 days can take
+half an hour if you play a lot. For a quick first look, use `--days 30`. Later runs only analyse new games. You can stop
+with Ctrl-C and run the command again to carry on.
 
 ## Stockfish
 
@@ -102,8 +117,8 @@ A path in the config file comes first, then `engines/stockfish`, then `PATH`.
 ## Your data
 
 Everything stays in the project's `data/` folder, which git ignores: your settings, the downloaded games and their
-analysis (`gambit.db`), and the reports (`reports/`). The only detail about you that is sent out is your username, to
-Chess.com, to download your games.
+analysis (`gambit.db`), the reports (`reports/`), and the plans with your current focus (`plans/`). The only
+detail about you that is sent out is your username, to Chess.com, to download your games.
 
 ## Inspiration
 

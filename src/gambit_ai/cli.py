@@ -7,7 +7,7 @@ import sqlite3
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Annotated
 
@@ -18,13 +18,22 @@ from gambit_ai.analysis import MIN_PLIES, Engine, analyse_games, ply_count, sett
 from gambit_ai.chesscom import Game, NetworkError, UnknownPlayer, fetch_month, months_between, parse_game
 from gambit_ai.config import ConfigError, Settings, load_settings
 from gambit_ai.facts import GameFacts, derive
+from gambit_ai.focus import choose_focus, load_week, save_week, this_week
 from gambit_ai.game import render_game
+from gambit_ai.plan import find, render_plan
 from gambit_ai.report import render
 from gambit_ai.stockfish import EngineSetupError, find_stockfish, install_stockfish
 from gambit_ai.store import Store
 
 FAILURES_SHOWN = 5
+FIRST_RUN = "Analysing your games. A first run can take half an hour. Ctrl-C keeps what is done."
 ADDRESS = re.compile(r"(?:https?://)?(?:[\w-]+\.)*chess\.com(/.*)", re.IGNORECASE)
+
+# Options that several commands share.
+Days = Annotated[int | None, typer.Option(help="How far back to look (default: 180).")]
+Username = Annotated[str | None, typer.Option(help="Your Chess.com username.")]
+TimeClass = Annotated[str | None, typer.Option(help="rapid, blitz, bullet, daily or all (default: all).")]
+Workers = Annotated[int | None, typer.Option(help="Games analysed at once (default: 4).")]
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
 
@@ -79,21 +88,35 @@ def _gambit() -> None:
 @app.command("report")
 def _report_command(
     context: typer.Context,
-    days: Annotated[int | None, typer.Option(help="How far back to look (default: 180).")] = None,
-    username: Annotated[str | None, typer.Option(help="Your Chess.com username.")] = None,
-    time_class: Annotated[str | None, typer.Option(help="rapid, blitz, bullet, daily or all (default: all).")] = None,
-    workers: Annotated[int | None, typer.Option(help="Games analysed at once (default: 4).")] = None,
+    days: Days = None,
+    username: Username = None,
+    time_class: TimeClass = None,
+    workers: Workers = None,
 ) -> None:
     """Report on your recent games. Options override data/config.toml."""
     options = {"days": days, "username": username, "time_class": time_class, "workers": workers}
     raise typer.Exit(context.obj(_report, options))
 
 
+@app.command("plan")
+def _plan_command(
+    context: typer.Context,
+    days: Days = None,
+    username: Username = None,
+    time_class: TimeClass = None,
+    workers: Workers = None,
+    new: Annotated[bool, typer.Option("--new", help="Choose a focus now, before the week ends.")] = False,
+) -> None:
+    """Get one thing to work on this week. Options override data/config.toml."""
+    options = {"days": days, "username": username, "time_class": time_class, "workers": workers}
+    raise typer.Exit(context.obj(_plan, options, new))
+
+
 @app.command("game")
 def _game_command(
     context: typer.Context,
     link: Annotated[str | None, typer.Argument(help="Chess.com link or number (default: your latest game).")] = None,
-    username: Annotated[str | None, typer.Option(help="Your Chess.com username.")] = None,
+    username: Username = None,
     all_moves: Annotated[bool, typer.Option("--all-moves", help="List every move of both players.")] = False,
 ) -> None:
     """Show what decided one of your games."""
@@ -115,12 +138,32 @@ def _run(command, options: dict, args: tuple, tools: Tools) -> int:
         _say(" ".join(str(error).split()))
         return 1
     except (OSError, sqlite3.Error) as error:
-        _say(" ".join(f"Could not use the files in {tools.root / 'data'} (gambit.db, reports): {error}".split()))
+        _say(" ".join(f"Could not use the files in {tools.root / 'data'} (gambit.db, reports, plans): {error}".split()))
         return 1
     return 0
 
 
 def _report(settings: Settings, tools: Tools) -> None:
+    facts, notices = _recent_facts(settings, tools, "report")
+    text = render(facts, settings.days, notices, settings.username, settings.time_class)
+    name = f"{_today(tools)}-{settings.username.lower()}-{settings.time_class}-{settings.days}-days.md"
+    _publish(text, tools.root / "data" / "reports" / name, "Report")
+
+
+def _plan(settings: Settings, tools: Tools, new: bool) -> None:
+    facts, notices = _recent_facts(settings, tools, "plan")
+    found, today = find(facts), _today(tools)
+    folder, player = tools.root / "data" / "plans", f"{settings.username.lower()}-{settings.time_class}"
+    stored = folder / f"{player}.json"
+    choice = choose_focus(found.points, found.ranked)
+    week = this_week(load_week(stored), choice, today, new)
+    save_week(stored, week)
+    text = render_plan(found, week, settings.days, notices, settings.username, settings.time_class)
+    _publish(text, folder / f"{today}-{player}.md", "Plan")
+
+
+def _recent_facts(settings: Settings, tools: Tools, output: str) -> tuple[list[GameFacts], list[str]]:
+    """Download and analyse the recent games. Return the facts, and what the reader of the `output` must know."""
     since = tools.now - timedelta(days=settings.days)
     notices = []
     with Store(tools.root / "data" / "gambit.db") as store:
@@ -130,22 +173,25 @@ def _report(settings: Settings, tools: Tools) -> None:
                 raise CommandError(str(network_error))
             notices.append(f"{network_error}. Some games may be missing.")
         games = store.games(settings.username, int(since.timestamp()), settings.time_class)
-        facts, failed = _facts(
-            games, store, settings, tools,
-            "Analysing your games. A first run can take half an hour. Ctrl-C keeps what is done.",
-        )
-        if failed:
-            for game_id, reason in list(failed.items())[:FAILURES_SHOWN]:
-                _say(f"Could not analyse {game_id}: {reason}")
-            games_are = "game could not be analysed and is" if len(failed) == 1 else "games could not be analysed and are"
-            notices.append(f"{len(failed)} {games_are} not in this report.")
+        facts, failed = _facts(games, store, settings, tools, FIRST_RUN)
+    if failed:
+        for game_id, reason in list(failed.items())[:FAILURES_SHOWN]:
+            _say(f"Could not analyse {game_id}: {reason}")
+        games_are = "game could not be analysed and is" if len(failed) == 1 else "games could not be analysed and are"
+        notices.append(f"{len(failed)} {games_are} not in this {output}.")
+    return facts, notices
 
-    text = render(facts, settings.days, notices, settings.username, settings.time_class)
-    saved = tools.root / "data" / "reports" / f"{tools.now.astimezone().date()}-{settings.username.lower()}-{settings.time_class}-{settings.days}-days.md"
-    saved.parent.mkdir(parents=True, exist_ok=True)
-    saved.write_text(text, encoding="utf-8")
+
+def _today(tools: Tools) -> date:
+    return tools.now.astimezone().date()
+
+
+def _publish(text: str, path: Path, name: str) -> None:
+    """Save the text, print it, and say where it is."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
     sys.stdout.write(text)
-    _say(f"Report saved to {saved}")
+    _say(f"{name} saved to {path}")
 
 
 def _game(settings: Settings, tools: Tools, link: str | None, all_moves: bool) -> None:
