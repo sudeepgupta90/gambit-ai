@@ -165,5 +165,5 @@ def test_openings():
 
 
 def test_hanging_is_about_material_won_not_who_is_ahead():
-    text = report(hanging(5))
+    text = report(facts(*hanging(5)))
     assert "let your opponent win material worth at least 2 pawns more than you had just taken" in text
