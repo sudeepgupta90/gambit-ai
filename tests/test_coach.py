@@ -218,4 +218,5 @@ def test_without_the_mcp_library_the_command_says_how_to_get_it(root, monkeypatc
     monkeypatch.delitem(sys.modules, "gambit_ai.coach", raising=False)
     monkeypatch.setitem(sys.modules, "mcp.server.mcpserver", None)
     assert main(["coach"], root=root, now=NOW) == 1
-    assert "gambit-ai[coach]" in capsys.readouterr().err
+    # Not by its name, which on PyPI could belong to somebody else.
+    assert 'pip install ".[coach]"' in capsys.readouterr().err
