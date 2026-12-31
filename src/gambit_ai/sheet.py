@@ -10,7 +10,7 @@ from gambit_ai.facts import MoveFact
 from gambit_ai.game import INACCURACY, label
 from gambit_ai.patterns import PAWN_TITLES, TITLES
 from gambit_ai.scoring import MISTAKE
-from gambit_ai.tactics import ONLY_MOVE_MARGIN, settle_material
+from gambit_ai.tactics import ONLY_MOVE_MARGIN, material_balance, settle_material
 from gambit_ai.themes import MEANINGS, theme_of
 
 # Of 865 positions with one clearly best move, players rated 660 to 1020 found it in 67% if Stockfish had it from
@@ -19,11 +19,15 @@ HARDER, HARD = 2, 9  # depths
 RULES = f"""## Rules for explaining this move
 
 1. Say only what the facts above support. Name no other moves, lines or threats, and do not judge the position yourself.
+   You may say which piece attacks, guards or blocks another, after checking it square by square in the list of pieces.
+   Do not say that a reply is forced or a piece the only one, unless the facts say so.
    The lines stop early. What comes after them is not known, so do not call the material at their end final.
 2. Ask the player once what they were thinking, before you show the better move. If they just want the answer, give it.
 3. Then explain in a few short sentences, in words that suit their rating: the reason, the better move and the theme.
 4. If the cause is not named above, say that gambit could not name it. Do not fill the gap.
-5. Do not promise rating points. A move that cost less than {MISTAKE} points of win chance is no reason to change much."""
+   If it is a tactic without naming a kind, describe the moves and leave it at that.
+5. If the move was the best or as good, say so and what it does. Do not look for a problem.
+6. Do not promise rating points. A move that cost less than {MISTAKE} points of win chance is no reason to change much."""
 
 
 def render_sheet(move: MoveFact, settled: int | None) -> str:
@@ -34,7 +38,9 @@ def render_sheet(move: MoveFact, settled: int | None) -> str:
     board = chess.Board(move.fen)
     before, after = move.win_before, move.win_before - move.loss
     grade = label(move)
-    if grade == "best":
+    if board.legal_moves.count() == 1:
+        verdict = "the only legal move."
+    elif grade == "best":
         verdict = "the best move."
     elif f"{before:.0f}" == f"{after:.0f}":
         verdict = "as good as Stockfish's choice."
@@ -44,7 +50,10 @@ def render_sheet(move: MoveFact, settled: int | None) -> str:
     facts = [
         f"Position (FEN): `{move.fen}`",
         *(f"{name}: {_pieces(board, colour)}" for name, colour in (("White", chess.WHITE), ("Black", chess.BLACK))),
-        f"{'White' if board.turn else 'Black'} to move. That is the player, rated {move.game.player_rating}.",
+        *_last_move(move),
+        f"{'White' if board.turn else 'Black'} to move. That is the player, rated {move.game.player_rating}."
+        + (" The player is in check." if board.is_check() else ""),
+        f"Material before the move: {_material(material_balance(board, board.turn))}.",
         f"Phase: {move.phase}",
         f"Played: {_numbered(board, move.played)}, {verdict}",
     ]
@@ -80,6 +89,30 @@ def _pieces(board: chess.Board, colour: chess.Color) -> str:
     if pawns:
         pieces.append(f"pawn{'' if len(pawns) == 1 else 's'} {', '.join(pawns)}")
     return ", ".join(pieces)
+
+
+def _last_move(move: MoveFact) -> list[str]:
+    """Say what the opponent has just played, if there was a move before."""
+    game = chess.pgn.read_game(io.StringIO(move.game.pgn))
+    moves = list(game.mainline_moves())[: move.ply]
+    if not moves or len(moves) < move.ply:
+        return []
+    board = game.board()
+    for step in moves[:-1]:
+        board.push(step)
+    last, taken = moves[-1], ""
+    if board.is_capture(last):
+        piece = chess.PAWN if board.is_en_passant(last) else board.piece_type_at(last.to_square)
+        taken = f", taking a {chess.piece_name(piece)}"
+    return [f"The opponent's last move: {_numbered(board, board.san(last))}{taken}."]
+
+
+def _worth(pawns: int) -> str:
+    return "1 pawn's worth" if abs(pawns) == 1 else f"{abs(pawns)} pawns' worth"
+
+
+def _material(balance: int) -> str:
+    return f"the player is {_worth(balance)} {'ahead' if balance > 0 else 'behind'}" if balance else "level"
 
 
 def _numbered(board: chess.Board, san: str) -> str:
@@ -123,8 +156,8 @@ def _line(move: MoveFact, line: tuple[str, ...], win: float, mate: str | None) -
         plies, change = settled
         shown = moves[:plies]
         if change:
-            worth = "1 pawn's" if abs(change) == 1 else f"{abs(change)} pawns'"
-            result = f"At the end of this line the player has {'won' if change > 0 else 'lost'} {worth} worth of material."
+            done = "won" if change > 0 else "lost"
+            result = f"At the end of this line the player has {done} {_worth(change)} of material."
         else:
             result = "At the end of this line material is as it was."
     return f"{board.variation_san(shown)}. {result}"
@@ -150,6 +183,10 @@ def _why(move: MoveFact) -> list[str]:
     if move.cause is None:
         return [f"Cause: none looked for, because the move cost {move.loss:.1f} points, less than {MISTAKE}."]
     title = (TITLES | PAWN_TITLES).get(move.cause.key)
+    if move.cause.key == "missed_recapture":
+        board = chess.Board(move.fen)
+        same_square = board.parse_san(move.played).to_square == board.parse_san(move.best).to_square
+        title = "Took back with the wrong piece" if same_square else "Did not take back"
     if title is None:
         lines = ["Cause: gambit could not name it. Say so, and do not guess one."]
     else:

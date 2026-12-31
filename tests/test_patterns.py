@@ -71,7 +71,7 @@ def test_titles():
         "allowed_tactic": "Allowed a tactic",
         "missed_material": "Missed free material",
         "missed_tactic": "Missed a tactic",
-        "missed_recapture": "Did not take back",
+        "missed_recapture": "Did not take back, or took back wrongly",
         "missed_break": "Missed pawn break",
     }
 

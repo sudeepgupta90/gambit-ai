@@ -75,7 +75,7 @@ CAUSES = {
     "allowed_tactic": "Your move let your opponent win at least 2 pawns' worth of material within a few moves.",
     "missed_material": "You could have taken at least 2 pawns' worth of material at once.",
     "missed_tactic": "You could have won at least 2 pawns' worth of material within a few moves.",
-    "missed_recapture": "Your opponent had just taken something, and you should have taken back.",
+    "missed_recapture": "Your opponent had just taken something, and you did not take back, or did so with the wrong piece.",
     "missed_break": "The best move was a pawn move attacking an enemy pawn.",
 }
 THEMES = {

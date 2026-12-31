@@ -40,7 +40,7 @@ def diagnose(board: chess.Board, move: chess.Move, before: PositionEval, after: 
 
     replied = board.copy(stack=False)
     replied.push(move)
-    start = _balance(board, board.turn)
+    start = material_balance(board, board.turn)
     best = [(ply, balance - start) for ply, balance in _quiet_points(board, before.line, board.turn)]
     actual = [(ply, balance - start) for ply, balance in _quiet_points(replied, after.line, board.turn)]
     kept, got = best[-1][1], actual[-1][1]
@@ -75,7 +75,7 @@ def chance(board: chess.Board, evaluation: PositionEval, taken: Taken) -> str | 
     # Finding the only legal move takes no skill.
     if evaluation.second is None or win - win_chance(evaluation.second) < ONLY_MOVE_MARGIN:
         return None
-    start = _balance(board, board.turn)
+    start = material_balance(board, board.turn)
     points = [(ply, balance - start) for ply, balance in _quiet_points(board, evaluation.line, board.turn)]
     if points[-1][1] - _taken_back(evaluation, taken) < MATERIAL:
         return None
@@ -139,10 +139,10 @@ def settle_material(board: chess.Board, line: tuple[str, ...]) -> tuple[int, int
     plies, balance = _quiet_points(after, rest, board.turn)[-1]
     if plies == 0 and (after.is_capture(chess.Move.from_uci(rest[0])) if rest else board.is_capture(first)):
         return None
-    return plies + 1, balance - _balance(board, board.turn)
+    return plies + 1, balance - material_balance(board, board.turn)
 
 
-def _balance(board: chess.Board, colour: chess.Color) -> int:
+def material_balance(board: chess.Board, colour: chess.Color) -> int:
     """Material of `colour` minus that of the other side."""
     return sum(
         value * (len(board.pieces(piece, colour)) - len(board.pieces(piece, not colour)))
@@ -154,14 +154,14 @@ def _quiet_points(board: chess.Board, line: tuple[str, ...], colour: chess.Color
     """Half-moves played and balance, wherever the line is not in the middle of captures."""
     board = board.copy(stack=False)
     moves = [chess.Move.from_uci(uci) for uci in line]
-    points = [(0, _balance(board, colour))]
+    points = [(0, material_balance(board, colour))]
     for ply, move in enumerate(moves, start=1):
         captured = board.is_capture(move)
         board.push(move)
         # After the last move, nobody knows whether a capture would be answered.
         busy = board.is_capture(moves[ply]) if ply < len(moves) else captured
         if not busy:
-            points.append((ply, _balance(board, colour)))
+            points.append((ply, material_balance(board, colour)))
     return points
 
 

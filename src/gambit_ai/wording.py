@@ -10,7 +10,7 @@ MISTAKES = {
     "allowed_tactic": "letting your opponent win pieces or pawns within a few moves",
     "missed_material": "not taking something you could win at once",
     "missed_tactic": "missing a way to win pieces or pawns within a few moves",
-    "missed_recapture": "not taking back after your opponent took something",
+    "missed_recapture": "not taking back, or taking back with the wrong piece",
     "missed_break": "missing a pawn move that attacks an enemy pawn",
 }
 LESSONS = {

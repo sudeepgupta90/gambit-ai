@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import chess
 import pytest
 
@@ -170,3 +172,69 @@ def test_draws_are_named():
 
 def test_the_reader_is_told_that_lines_stop_early():
     assert "The lines stop early" in sheet().split("## Rules")[1]
+
+
+def game(moves):
+    return replace(GAME, pgn=f"{moves} *")
+
+
+def test_the_last_move_of_the_opponent_and_what_it_took():
+    fen = "rnb1kbnr/ppp1pppp/8/3q4/8/8/PPPP1PPP/RNBQKBNR w KQkq - 0 3"
+    text = sheet(game=game("1. e4 d5 2. exd5 Qxd5"), ply=4, fen=fen, best="Nc3", best_uci="b1c3", line=("b1c3",), reply=("d5e4",))
+    assert "- The opponent's last move: 2... Qxd5, taking a pawn." in text
+    assert "in check" not in text
+    text = sheet(game=game("1. e4 d5"), ply=2, fen="rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2",
+                 best="exd5", best_uci="e4d5", line=("e4d5",), reply=("d5e4",))
+    assert "- The opponent's last move: 1... d5." in text
+
+
+def test_the_last_move_took_en_passant():
+    fen = "rnbqkbnr/ppp1p1pp/3P1p2/8/8/8/PPPP1PPP/RNBQKBNR b KQkq - 0 3"
+    text = sheet(game=game("1. e4 f6 2. e5 d5 3. exd6"), ply=5, fen=fen, played="a6", best="exd6", best_uci="e7d6",
+                 line=("e7d6",), reply=("d6e7",))
+    assert "- The opponent's last move: 3. exd6, taking a pawn." in text
+
+
+def test_the_first_move_of_a_game_follows_nothing():
+    text = sheet(game=game("1. e4"), ply=0, fen=chess.STARTING_FEN, played="e4", best="e4", best_uci="e2e4", loss=0.0,
+                 win_before=52.0, cause=None, line=("e2e4",), reply=("e7e5",))
+    assert "last move" not in text
+
+
+def test_a_check_and_the_only_legal_move():
+    fen = "8/8/8/8/8/1k6/7r/K7 w - - 0 24"
+    text = sheet(fen=fen, played="Kb1", best="Kb1", best_uci="a1b1", loss=0.0, win_before=2.0, cause=None, line=("a1b1",),
+                 reply=("h2h1",))
+    assert "Played: 24. Kb1, the only legal move." in text
+    assert "best move" not in text.split("## Rules")[0]
+    text = sheet(fen="4r1k1/8/8/8/8/8/3Q4/4K3 w - - 0 24", best="Kd1", best_uci="e1d1", played="Kf1", line=("e1d1",),
+                 reply=("g8g7",))
+    assert "The player is in check." in text
+
+
+@pytest.mark.parametrize(
+    "fen, words",
+    [
+        (FEN, "the player is 4 pawns' worth ahead"),
+        ("6k1/5ppp/8/3r4/8/8/6PP/6K1 w - - 0 24", "the player is 6 pawns' worth behind"),
+        ("6k1/5ppp/8/8/8/8/4PPPP/6K1 w - - 0 24", "the player is 1 pawn's worth ahead"),
+        ("6k1/5ppp/8/8/8/8/5PPP/6K1 w - - 0 24", "level"),
+    ],
+)
+def test_the_material_before_the_move(fen, words):
+    text = sheet(fen=fen, played="h3", best="Kf1", best_uci="g1f1", line=("g1f1",), reply=("g8f8",))
+    assert f"- Material before the move: {words}." in text
+
+
+def test_taking_back_with_the_wrong_piece_is_not_called_not_taking_back():
+    fen = "6k1/8/2P1N3/3pn3/2R1p1p1/3r2P1/5PK1/4R3 b - - 0 42"
+    moves = dict(fen=fen, best="Nxc4", best_uci="e5c4", line=("e5c4",), reply=("c6c7",), cause=Cause("missed_recapture"))
+    assert "- Cause: Took back with the wrong piece" in sheet(played="dxc4", **moves)
+    assert "- Cause: Did not take back" in sheet(played="Kh7", **moves)
+
+
+def test_the_rules_say_what_may_be_read_from_the_board():
+    rules = sheet().split("## Rules")[1]
+    assert "which piece attacks, guards or blocks another" in rules
+    assert "If the move was the best or as good" in rules
+    assert "without naming a kind" in rules
