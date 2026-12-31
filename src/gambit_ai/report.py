@@ -118,18 +118,18 @@ CAUSE_HINTS = {
 PHASES = {"opening": "Opening (to move 10)", "middlegame": "Middlegame", "endgame": "Endgame (few pieces left)"}
 
 HABITS = {
-    TAKING: "Took, when something could be taken",
-    CHECKS: "Gave check, when one was possible",
+    TAKING: "Took, when that lost no material",
+    CHECKS: "Gave check, when that lost no material",
     CASTLING: "Castled queenside, when castling",
     PACE: "Time for a move",
 }
 TENDENCIES = {
     (TAKING, -1): "You leave pieces and pawns facing each other more often than your opponents do.",
     (TAKING, 1): "You take and trade more readily than your opponents do.",
-    (CHECKS, -1): "You are less drawn to a check just because it is there.",
-    (CHECKS, 1): "You like to give check.",
-    (CASTLING, -1): "You castle queenside less often. This goes with the openings you choose.",
-    (CASTLING, 1): "You castle queenside more often. This goes with the openings you choose.",
+    (CHECKS, -1): "You give check less often than your opponents do.",
+    (CHECKS, 1): "You give check more often than your opponents do.",
+    (CASTLING, -1): "You castle queenside less often. That often depends on the opening.",
+    (CASTLING, 1): "You castle queenside more often. That often depends on the opening.",
     (PACE, -1): "You decide faster.",
     (PACE, 1): "You take more time.",
 }
@@ -137,18 +137,18 @@ TENDENCIES = {
 CLOSEST = {
     ROMANTIC: (
         "the Romantics",
-        "You take more and check more when you have the choice. The attacking players of the 19th century also looked "
-        "for open lines and forcing moves first.",
+        "You take more and check more than your opponents. The attacking players of the 19th century also looked for "
+        "forcing moves first.",
     ),
     CLASSICAL: (
         "the Classical school",
-        "You take more but check less when you have the choice. Players like Capablanca also liked to trade into clear "
-        "positions, and did not hurry the attack.",
+        "You take more but check less than your opponents. Capablanca also liked to trade into clear positions, and "
+        "did not hurry the attack.",
     ),
     HYPERMODERN: (
         "the Hypermoderns",
-        "You take less and check less when you have the choice. Players like Nimzowitsch also liked to hold back "
-        "first, and to act later.",
+        "You take less and check less than your opponents. Players like Nimzowitsch and Réti also kept the tension "
+        "and waited with direct action.",
     ),
 }
 
@@ -603,7 +603,7 @@ def _style(style: Style | None, games: int, schools: str | None) -> list[str]:
         return [
             heading,
             f"This needs at least {MIN_GAMES} analysed games, and this report has {games}. With fewer, luck would "
-            "decide the answer. A longer period (`--days`) may add games.",
+            "decide the answer.",
         ]
     page = [f"To read on, for fun: [The schools of chess]({schools})."] if schools else []
     if not style.habits:
@@ -613,14 +613,16 @@ def _style(style: Style | None, games: int, schools: str | None) -> list[str]:
             "because White is compared with White and Black with Black.",
             *page,
         ]
-    leans = [TENDENCIES[habit.key, habit.lean] for habit in style.habits if habit.lean]
+    late = " After move 10 this difference is too small to be sure of."
+    leans = [TENDENCIES[habit.key, habit.lean] + late * habit.only_early for habit in style.habits if habit.lean]
     return [
         heading,
         "What you tend to do, next to what your opponents did in the same games. Style is neither good nor bad. The "
-        "rows on taking and checks count only level positions with more than one good move, where a good move was "
-        "played. So they show taste, not mistakes. The openings you play have a part in it too.",
+        "rows on taking and checks count only level positions after the known opening moves, with more than one good "
+        "move, where a good one was played. Replies to a capture or a check are left out. A think of over two minutes "
+        "counts as two. The openings you play have a part in all of this.",
         table(["Habit", "You", "Opponents", "By comparison"], [_habit_row(habit) for habit in style.habits]),
-        " ".join(leans)
+        " ".join(leans + [_by_colour(habit) for habit in style.habits if habit.colours])
         or "None of this is clearly different from your opponents. More games may show smaller differences.",
         *(["\n".join(_style_example(example) for example in style.examples)] if style.examples else []),
         _closest(style.school),
@@ -629,24 +631,36 @@ def _style(style: Style | None, games: int, schools: str | None) -> list[str]:
 
 
 def _habit_row(habit: Habit) -> str:
-    if habit.key == PACE:
-        mine, theirs = f"{habit.mine:.0f} seconds", f"{habit.theirs:.0f} seconds"
-        verdict = {-1: "faster", 1: "slower"}
-    else:
-        mine, theirs = f"{habit.mine:.0%}", f"{habit.theirs:.0%}"
-        verdict = {-1: "less often", 1: "more often"}
-    return f"| {HABITS[habit.key]} | {mine} | {theirs} | {verdict.get(habit.lean, 'no clear difference')} |"
+    mine, theirs = _amounts(habit.key, habit.mine, habit.theirs)
+    verdict = {-1: "faster", 1: "slower"} if habit.key == PACE else {-1: "less often", 1: "more often"}
+    other = "depends on the colour" if habit.colours else "no clear difference"
+    return f"| {HABITS[habit.key]} | {mine} | {theirs} | {verdict.get(habit.lean, other)} |"
+
+
+def _by_colour(habit: Habit) -> str:
+    white, black = (_amounts(habit.key, *amounts) for amounts in habit.colours)
+    return (
+        f"{HABITS[habit.key].split(',')[0]}: this differs with the colour. White: you {white[0]}, opponents {white[1]}. "
+        f"Black: you {black[0]}, opponents {black[1]}. That often depends on the opening."
+    )
+
+
+def _amounts(key: str, mine: float, theirs: float) -> tuple[str, str]:
+    """Return both amounts as text, with a decimal if they would look the same without one."""
+    form = "{:.%df} seconds" if key == PACE else "{:.%d%%}"
+    whole, exact = ([(form % digits).format(value) for value in (mine, theirs)] for digits in (0, 1))
+    return tuple(exact if whole[0] == whole[1] and mine != theirs else whole)
 
 
 def _style_example(example: Example) -> str:
     move, other = example.move, example.other
     left = "trade with" if example.key == TAKING else "give check with"
-    if move.played == move.best:
-        text = f"you could {left} {other} and played {move.played} instead, the computer's first choice"
+    if "x" in move.played or move.played.endswith(("+", "#")):
+        text = f"you played {move.played}, and could play the quiet {other}"
     else:
-        text = f"you played {move.played}, although the computer slightly preferred the quiet {other}"
+        text = f"you could {left} {other} and played {move.played}"
     board = board_link(move.fen, move.game.player_is_white)
-    return f"- [Move {move.move_number}]({board}): {text}. [Game]({move.game.id})"
+    return f"- [Move {move.move_number}]({board}): {text}. The computer rates both about the same. [Game]({move.game.id})"
 
 
 def _closest(school: str | None) -> str:
@@ -657,8 +671,8 @@ def _closest(school: str | None) -> str:
         )
     name, reason = CLOSEST[school]
     return (
-        f"**Closest school: {name}.** {reason} This is a loose link made from reading chess books, not a measurement, "
-        "and it does not say that you play like them."
+        f"**Closest school: {name}.** {reason} This is a loose link, not a "
+        "measurement: it rests on two habits only. Sacrifices, plans and defence were not counted."
     )
 
 

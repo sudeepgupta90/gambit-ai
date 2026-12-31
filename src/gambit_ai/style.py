@@ -1,7 +1,7 @@
 """Measure how a player likes to play, compared with their opponents.
 
 Style is what a player does when several moves are about equally good, so mistakes are left out. Many measures were
-tried on real games. The four here were stable, and did not depend on the rating or on how well the player played.
+tried on one player's games, and these four were the most stable.
 """
 
 import math
@@ -12,7 +12,7 @@ from dataclasses import dataclass
 import chess
 
 from gambit_ai.facts import GameFacts, MoveFact
-from gambit_ai.scoring import PIECE_VALUES
+from gambit_ai.scoring import LAST_OPENING_MOVE, PIECE_VALUES
 
 MIN_GAMES = 100
 MIN_CASES = 20  # for each side with each colour, before comparing
@@ -20,10 +20,14 @@ LEVEL = 25, 75  # win chance; in won and lost positions other things decide
 SAME_WORTH = 5  # points of win chance between two moves that are about equally good
 # In standard errors. With 2, more than 10 in 100 players without a style would seem to have one; with 3, one or two.
 MIN_ERRORS = 3
+# In each half of the games and with each colour, the same way. This only keeps out a habit that is not there in one.
+MIN_PART_ERRORS = 1
+LATE_ERRORS = 2  # to say that a habit is there after the first ten moves too
 MIN_RATIO = 1.2  # with many games even a tiny difference is certain, but not worth telling
 LONGEST_THINK = 120  # seconds; one long pause should not decide the average
 
 TAKING, CHECKS, CASTLING, PACE = "taking", "checks", "castling", "pace"
+LATE = {TAKING: "taking late", CHECKS: "checks late"}  # the same after the first ten moves
 ROMANTIC, CLASSICAL, HYPERMODERN = "romantic", "classical", "hypermodern"
 # By the leans in taking and in checks. This rests on a reading of chess books, not on measured games of the masters.
 # The fourth pair fits no school well. Schools that differ in training rather than in moves, such as the Soviet one,
@@ -39,13 +43,16 @@ class Habit:
     mine: float  # a share, or seconds for the pace
     theirs: float
     lean: int  # 1 if the player clearly does it more than the opponents, -1 if less, 0 if neither is clear
+    only_early: bool = False  # after the first ten moves there is no certain difference
+    # The player and the opponents with White, and then with Black, if the difference is clear but not the same way
+    colours: tuple[tuple[float, float], tuple[float, float]] | None = None
 
 
 @dataclass(frozen=True)
 class Example:
     key: str
     move: MoveFact
-    other: str  # SAN: the capture or check left out, or the quiet move that the computer preferred
+    other: str  # SAN: the computer's choice, which is the capture or check left out, or a quiet move
 
 
 @dataclass(frozen=True)
@@ -86,13 +93,49 @@ def _count(facts: GameFacts, moves: list[MoveFact], before: dict[int, MoveFact])
                 cases[TAKING].append(_takes(move.played))
             if can_check:
                 cases[CHECKS].append(_checks(move.played))
+            if move.move_number > LAST_OPENING_MOVE:
+                cases[LATE[TAKING]] += [_takes(move.played)] * can_take
+                cases[LATE[CHECKS]] += [_checks(move.played)] * can_check
     return {key: (sum(values), len(values)) for key, values in cases.items()}
 
 
 def _chances(fen: str) -> tuple[bool, bool]:
-    """Whether the side to move can take something, and whether it can give check."""
+    """Whether the side to move can take something without losing material, and whether it can give such a check."""
     board = chess.Board(fen)
-    return any(board.generate_legal_captures()), any(board.gives_check(move) for move in board.legal_moves)
+    checks = (move for move in board.legal_moves if board.gives_check(move))
+    return any(_is_sound(board, m) for m in board.generate_legal_captures()), any(_is_sound(board, m) for m in checks)
+
+
+def _is_sound(board: chess.Board, move: chess.Move) -> bool:
+    """Whether the move loses no material on its square."""
+    return _value(board, move.to_square) >= _value(board, move.from_square) or _net(board, move) >= 0
+
+
+def _net(board: chess.Board, move: chess.Move) -> int:
+    """Return the material that the move wins if both sides then take on that square for as long as it pays."""
+    taken = 1 if board.is_en_passant(move) else _value(board, move.to_square)
+    return taken - _pays_back(_after(board, move), move.to_square)
+
+
+def _pays_back(board: chess.Board, square: chess.Square) -> int:
+    """Return what the side to move wins by taking on the square, with its cheapest piece first, or 0."""
+    if not board.attackers_mask(board.turn, square):  # the usual case, and much faster than looking for legal moves
+        return 0
+    takes = list(board.generate_legal_captures(to_mask=chess.BB_SQUARES[square]))
+    if not takes:
+        return 0
+    cheapest = min(takes, key=lambda move: _value(board, move.from_square))
+    return max(0, _value(board, square) - _pays_back(_after(board, cheapest), square))
+
+
+def _value(board: chess.Board, square: chess.Square) -> int:
+    return PIECE_VALUES.get(board.piece_type_at(square), 0)
+
+
+def _after(board: chess.Board, move: chess.Move) -> chess.Board:
+    after = board.copy(stack=False)
+    after.push(move)
+    return after
 
 
 def _is_free(facts: GameFacts, move: MoveFact, before: MoveFact | None) -> bool:
@@ -121,26 +164,44 @@ def _habit(key: str, games: list[GameFacts], counts: list[tuple[Counts, Counts]]
         return None
     mine, theirs, error = compared
     low, high = sorted((mine, theirs))
-    lean = 0
-    if high >= MIN_RATIO * low and high - low >= MIN_ERRORS * error and high > low:
-        half = len(games) // 2
-        halves = [_compare(key, games[part], counts[part], 1) for part in (slice(half), slice(half, None))]
-        if all(h and (h[0] - h[1]) * (mine - theirs) > 0 for h in halves):
-            lean = 1 if mine > theirs else -1
-    return Habit(key, mine, theirs, lean)
+    if not (high >= MIN_RATIO * low and high - low >= MIN_ERRORS * error and high > low):
+        return Habit(key, mine, theirs, 0)
+    sign = 1 if mine > theirs else -1
+    white, black = (_compare(key, games, counts, MIN_CASES, (colour,)) for colour in (True, False))
+    if (white[0] - white[1]) * (black[0] - black[1]) < 0:
+        return Habit(key, mine, theirs, 0, colours=(white[:2], black[:2]))
+    half = len(games) // 2
+    halves = [_compare(key, games[part], counts[part], MIN_CASES // 2) for part in (slice(half), slice(half, None))]
+    if not all(_leans(part, sign, MIN_PART_ERRORS) for part in (white, black, *halves)):
+        return Habit(key, mine, theirs, 0)
+    only_early = key in LATE and not _leans(_compare(LATE[key], games, counts), sign, LATE_ERRORS)
+    return Habit(key, mine, theirs, sign, only_early)
+
+
+def _leans(compared: tuple[float, float, float] | None, sign: int, errors: float) -> bool:
+    """Whether there is a difference in this direction, of at least so many standard errors."""
+    if compared is None:
+        return False
+    mine, theirs, error = compared
+    return sign * (mine - theirs) > 0 and sign * (mine - theirs) >= errors * error
 
 
 def _compare(
-    key: str, games: list[GameFacts], counts: list[tuple[Counts, Counts]], min_cases: int = MIN_CASES
+    key: str,
+    games: list[GameFacts],
+    counts: list[tuple[Counts, Counts]],
+    min_cases: int | None = None,
+    colours: tuple[bool, ...] = (True, False),
 ) -> tuple[float, float, float] | None:
     """Return the player's average, the opponents', and the standard error of the difference.
 
     White is compared with White and Black with Black, and both count the same. The moves of one game are alike, so
     the error comes from the differences between games.
     """
+    min_cases = MIN_CASES if min_cases is None else min_cases
     averages, variance = {True: 0.0, False: 0.0}, 0.0
     for is_mine in (True, False):
-        for white in (True, False):
+        for white in colours:
             cells = [
                 (mine if is_mine else theirs).get(key, (0, 0))
                 for facts, (mine, theirs) in zip(games, counts, strict=True)
@@ -150,8 +211,8 @@ def _compare(
             if cases < max(min_cases, 1):
                 return None
             average = sum(total for total, _ in cells) / cases
-            averages[is_mine] += average / 2
-            variance += sum((total - average * count) ** 2 for total, count in cells) / cases**2 / 4
+            averages[is_mine] += average / len(colours)
+            variance += sum((total - average * count) ** 2 for total, count in cells) / cases**2 / len(colours) ** 2
     return averages[True], averages[False], math.sqrt(variance)
 
 
@@ -173,35 +234,19 @@ def _example(games: list[GameFacts], key: str, lean: int) -> Example | None:
 
 
 def _trade_left(move: MoveFact) -> str | None:
-    """Return an even trade of pieces that the player left out for a quiet move, the computer's first choice."""
-    if move.played != move.best or not _is_quiet(move.played):
+    """Return an even trade of pieces, the computer's choice, that the player left out for a quiet move."""
+    if not _takes(move.best) or not _is_quiet(move.played):
         return None
     board = chess.Board(move.fen)
-    for capture in board.generate_legal_captures():
-        if board.is_en_passant(capture):
-            continue
-        piece, taken = board.piece_type_at(capture.from_square), board.piece_type_at(capture.to_square)
-        if piece != chess.PAWN and PIECE_VALUES[piece] == PIECE_VALUES[taken] and _is_guarded(board, capture):
-            return board.san(capture)
-    return None
+    trade = board.parse_san(move.best)
+    value = _value(board, trade.from_square)
+    is_even = value == _value(board, trade.to_square) and _net(board, trade) == 0
+    return move.best if is_even and value > PIECE_VALUES[chess.PAWN] else None
 
 
 def _check_left(move: MoveFact) -> str | None:
-    """Return a check on a safe square that the player left out for a quiet move, the computer's first choice."""
-    if move.played != move.best or not _is_quiet(move.played):
-        return None
-    board = chess.Board(move.fen)
-    for check in board.legal_moves:
-        if board.gives_check(check) and not board.is_capture(check) and not _is_guarded(board, check):
-            return board.san(check)
-    return None
-
-
-def _is_guarded(board: chess.Board, move: chess.Move) -> bool:
-    """Whether the opponent could take the piece on its new square."""
-    after = board.copy(stack=False)
-    after.push(move)
-    return any(reply.to_square == move.to_square for reply in after.generate_legal_captures())
+    """Return a check without a capture, the computer's choice, that the player left out for a quiet move."""
+    return move.best if _checks(move.best) and not _takes(move.best) and _is_quiet(move.played) else None
 
 
 def _took(move: MoveFact) -> str | None:

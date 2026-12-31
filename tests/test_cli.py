@@ -905,6 +905,14 @@ def test_a_long_first_run_saves_a_first_look(root, record, capsys):
     assert "80 games," in out and "first look" not in out
 
 
+def test_a_first_look_links_to_the_schools_page_too(root, record, monkeypatch):
+    monkeypatch.setattr("gambit_ai.style.MIN_GAMES", 1)
+    page = root / "docs" / "schools-of-chess.md"
+    page.parent.mkdir()
+    page.write_text("# The schools of chess")
+    assert "(../../docs/schools-of-chess.md)" in run_with_first_look(root, many(record, 80))
+
+
 def test_the_newest_games_are_analysed_first(root, record):
     def stop(board):
         if engines.evaluations > 30:
