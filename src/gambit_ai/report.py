@@ -36,7 +36,7 @@ from gambit_ai.patterns import (
     summarise,
 )
 from gambit_ai.scoring import LAST_OPENING_MOVE
-from gambit_ai.themes import ALLOWED, BREAKS, CENTRE, LOOSE, MATES, SILENT, Theme, find_themes
+from gambit_ai.themes import ALLOWED, CENTRE, MEANINGS, Theme, find_themes
 from gambit_ai.wording import (
     ACTIONS,
     LESSONS,
@@ -95,20 +95,6 @@ HINTS = {
     "promotion": "A pawn that wants to become a queen",
     "trapped piece": "A piece with nowhere to go",
     "removing the defender": "A piece that guards another",
-}
-MEANINGS = {
-    "Forks": "One move attacks two things at once.",
-    "Skewers": "A piece is attacked and has to move, and the one behind it is lost.",
-    "Pins": "A piece cannot move without losing the one behind it.",
-    "Discovered attacks": "A piece moves away and opens a line for another.",
-    "Trapped pieces": "A piece is attacked and has nowhere safe to go.",
-    "Removing the defender": "The piece that guards another is taken or driven away.",
-    "Pawn promotion": "A pawn gets through and becomes a queen.",
-    LOOSE: "A piece can be taken for nothing, or for less than it is worth.",
-    MATES: "The king can be checkmated by force.",
-    BREAKS: "A pawn move attacks an enemy pawn, to open lines or free your pieces.",
-    SILENT: "A move that takes nothing and gives no check, but wins something soon after.",
-    CENTRE: "The better move was to push the d-pawn or e-pawn.",
 }
 CAUSE_HINTS = {
     "missed_mate": "There is a forced checkmate",

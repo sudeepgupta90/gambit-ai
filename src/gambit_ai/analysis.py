@@ -20,6 +20,7 @@ MIN_PLIES = 10
 MATE_CP = 10000
 LINE_PLIES = 12  # half-moves kept of the engine's best line
 OPTIONS = {"Threads": 1, "Hash": 64}
+SETTLE_DEPTH = 12  # Stockfish rarely changes its mind later about a clearly best move
 
 
 class Engine:
@@ -58,6 +59,28 @@ class Engine:
         line = tuple(move.uci() for move in best.get("pv", [])[:LINE_PLIES])
         second = _cp(others[0]["score"].relative) if others else None
         return _cp(score), line[0] if line else None, line, score.mate(), second
+
+
+    def settles_at(self, board: chess.Board, best: str) -> int | None:
+        """Return the depth from which the engine keeps this move, a measure of how hard it is to find."""
+        best_moves = {}
+        limit = chess.engine.Limit(depth=SETTLE_DEPTH)
+        # Whatever the engine remembers of a deeper search would make the move look easy, hence a new `game`.
+        with self.engine.analysis(board, limit, game=object()) as search:
+            for info in search:
+                if info.get("pv") and "depth" in info and not info.get("lowerbound") and not info.get("upperbound"):
+                    best_moves[info["depth"]] = info["pv"][0].uci()
+        return settled_at(best_moves, best)
+
+
+def settled_at(best_moves: dict[int, str], best: str) -> int | None:
+    """Return the first depth from which `best` stays the best move, or None if it is not the last one."""
+    settled = None
+    for depth in sorted(best_moves, reverse=True):
+        if best_moves[depth] != best:
+            break
+        settled = depth
+    return settled
 
 
 def settings_key(engine_name: str) -> str:

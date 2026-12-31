@@ -26,6 +26,7 @@ from gambit_ai.game import render_game
 from gambit_ai.plan import render_plan
 from gambit_ai.progress import first_day, render_progress
 from gambit_ai.report import render
+from gambit_ai.sheet import render_sheet
 from gambit_ai.stockfish import EngineSetupError, find_stockfish, install_stockfish
 from gambit_ai.store import Store
 from gambit_ai.week import find, this_week
@@ -151,9 +152,12 @@ def _game_command(
     username: Username = None,
     site: Site = None,
     all_moves: Annotated[bool, typer.Option("--all-moves", help="List every move of both players.")] = False,
+    move: Annotated[
+        int | None, typer.Option(help="Instead, print the facts about your move with this number, for a chatbot to explain.")
+    ] = None,
 ) -> None:
     """Show what decided one of your games."""
-    raise typer.Exit(context.obj(_game, {"username": username, "site": site}, link, all_moves))
+    raise typer.Exit(context.obj(_game, {"username": username, "site": site}, link, all_moves, move))
 
 
 def _run(command, options: dict, args: tuple, tools: Tools) -> int:
@@ -284,7 +288,9 @@ def _publish(text: str, path: Path, name: str) -> None:
     _say(f"{name} saved to {path}")
 
 
-def _game(settings: Settings, tools: Tools, link: str | None, all_moves: bool) -> None:
+def _game(settings: Settings, tools: Tools, link: str | None, all_moves: bool, move: int | None) -> None:
+    if all_moves and move is not None:
+        raise CommandError("Use either --move or --all-moves.")
     number = kind = None
     if link is not None:
         site, number, kind = _parse_link(link, settings)
@@ -315,7 +321,23 @@ def _game(settings: Settings, tools: Tools, link: str | None, all_moves: bool) -
         raise CommandError(f"Could not analyse {game.id}: {failed[game.id]}")
     if not facts:
         raise CommandError(f"{game.id} is too short to analyse.")
-    sys.stdout.write(render_game(facts[0], all_moves))
+    if move is None:
+        sys.stdout.write(render_game(facts[0], all_moves))
+    else:
+        sys.stdout.write(_sheet(facts[0], move, settings, tools))
+
+
+def _sheet(facts: GameFacts, number: int, settings: Settings, tools: Tools) -> str:
+    move = next((m for m in facts.moves if m.move_number == number), None)
+    if move is None:
+        raise CommandError(f"You made no move {number} in this game.")
+    path = str(find_stockfish(settings.stockfish, tools.root) or tools.install(tools.root))
+    try:
+        with tools.engine_factory(path) as engine:
+            settled = engine.settles_at(chess.Board(move.fen), move.best_uci)
+    except (OSError, chess.engine.EngineError) as error:
+        raise CommandError(f"Could not run Stockfish at {path}: {error}") from error
+    return render_sheet(move, settled)
 
 
 def _parse_link(link: str, settings: Settings) -> tuple[str, str, str | None]:

@@ -31,6 +31,10 @@ class MoveFact:
     mate_kept: bool  # there was a forced mate, and the move kept one
     fen: str  # the position before the move
     lead: float | None = None  # points of win chance by which the best move beats the second best, if known
+    line: tuple[str, ...] = ()  # the best play from here, UCI
+    reply: tuple[str, ...] = ()  # the best play after the move played
+    mate: int | None = None  # moves to a forced mate from here; negative if the player gets mated
+    reply_mate: int | None = None  # the same after the move played, from the opponent's view
 
 
 @dataclass(frozen=True)
@@ -90,6 +94,10 @@ def derive(game: Game, evals: list[PositionEval]) -> GameFacts:
                 mate_kept=_mate_kept(move, position, after),
                 fen=board.fen(),
                 lead=_lead(board, position),
+                line=position.line,
+                reply=after.line,
+                mate=position.mate,
+                reply_mate=after.mate,
             )
         )
         captured = _captured_value(board, move)

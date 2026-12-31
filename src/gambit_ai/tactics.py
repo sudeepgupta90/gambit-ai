@@ -128,6 +128,20 @@ def _takes_pawn(board: chess.Board, move: chess.Move) -> bool:
     return board.is_en_passant(move) or board.piece_type_at(move.to_square) == chess.PAWN
 
 
+def settle_material(board: chess.Board, line: tuple[str, ...]) -> tuple[int, int] | None:
+    """Return the last quiet point of the line in half-moves, and the pawns' worth that the side to move wins by then.
+
+    Return None if the line is in the middle of captures from its first move on.
+    """
+    first, rest = chess.Move.from_uci(line[0]), line[1:]
+    after = board.copy(stack=False)
+    after.push(first)
+    plies, balance = _quiet_points(after, rest, board.turn)[-1]
+    if plies == 0 and (after.is_capture(chess.Move.from_uci(rest[0])) if rest else board.is_capture(first)):
+        return None
+    return plies + 1, balance - _balance(board, board.turn)
+
+
 def _balance(board: chess.Board, colour: chess.Color) -> int:
     """Material of `colour` minus that of the other side."""
     return sum(

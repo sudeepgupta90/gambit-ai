@@ -35,6 +35,10 @@ def test_a_mistake_belongs_to_a_theme(key, tactic, name):
     assert names(in_games(10, key, tactic)) == [name]
 
 
+def test_a_missed_promotion_is_not_a_loose_piece():
+    assert names(in_games(10, "missed_material", best="e8=Q+")) == ["Pawn promotion"]
+
+
 @pytest.mark.parametrize("key", ["pawn", "no_material"])
 @pytest.mark.parametrize("best", ["d4", "e5+"])
 def test_a_missed_push_in_the_centre_is_a_theme(key, best):

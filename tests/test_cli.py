@@ -5,6 +5,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from urllib.error import HTTPError, URLError
 
+import chess
 import chess.engine
 import pytest
 
@@ -39,9 +40,10 @@ class FakeChessCom:
 class FakeEngines:
     """Stands in for the Engine class: every position is level."""
 
-    def __init__(self, on_start=lambda: None, on_evaluate=lambda board: None):
+    def __init__(self, on_start=lambda: None, on_evaluate=lambda board: None, on_settle=lambda board, best: None):
         self.on_start = on_start
         self.on_evaluate = on_evaluate
+        self.on_settle = on_settle
         self.started = []  # paths
         self.evaluations = 0
 
@@ -63,6 +65,10 @@ class FakeEngines:
                 engines.on_evaluate(board)
                 engines.evaluations += 1
                 return 0, next(iter(board.legal_moves)).uci()
+
+            def settles_at(self, board, best):
+                engines.on_settle(board, best)
+                return 3
 
         return Fake()
 
@@ -587,6 +593,47 @@ def test_a_game_asked_for_is_not_called_the_latest_after_a_failure(root, record,
     output = capsys.readouterr()
     assert "/live/1\n" in output.out
     assert "latest" not in output.err
+
+
+def test_the_facts_about_one_move(root, record, capsys):
+    fetch = FakeChessCom({(2026, 12): [record(1)]})
+    assert run_game(root, fetch, "1", "--move", "2") == 0
+    out = capsys.readouterr().out
+    assert out.startswith("# Facts about one move") and "- Played: 2" in out
+    assert "as good as Stockfish's choice" in out and "## Rules for explaining this move" in out
+
+
+def test_the_facts_are_about_the_players_move_and_its_position(root, record, capsys):
+    asked = []
+    engines = FakeEngines(on_settle=lambda board, best: asked.append((board.fen(), best)))
+    fetch = FakeChessCom({(2026, 12): [record(1)]})
+    assert run_game(root, fetch, "1", "--move", "2", engines=engines) == 0
+    out = capsys.readouterr().out
+    assert "White to move. That is the player" in out
+    [(fen, best)] = asked
+    assert f"`{fen}`" in out and chess.Move.from_uci(best) in chess.Board(fen).legal_moves
+
+
+def test_stockfish_failing_on_the_one_move(root, record, capsys):
+    def fail(board, best):
+        raise chess.engine.EngineError("gone")
+
+    fetch = FakeChessCom({(2026, 12): [record(1)]})
+    assert run_game(root, fetch, "1", "--move", "2", engines=FakeEngines(on_settle=fail)) == 1
+    assert "Could not run Stockfish" in capsys.readouterr().err
+
+
+def test_one_move_or_all_moves(root, record, capsys):
+    fetch = FakeChessCom({(2026, 12): [record(1)]})
+    assert run_game(root, fetch, "1", "--move", "2", "--all-moves") == 1
+    assert "Use either --move or --all-moves." in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("number", ["0", "99"])
+def test_a_move_that_was_not_played(root, record, capsys, number):
+    fetch = FakeChessCom({(2026, 12): [record(1)]})
+    assert run_game(root, fetch, "1", "--move", number) == 1
+    assert f"You made no move {number} in this game." in capsys.readouterr().err
 
 
 def run_plan(root, fetch, *args, now=NOW, engines=None):

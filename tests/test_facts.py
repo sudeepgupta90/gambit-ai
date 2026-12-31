@@ -256,3 +256,13 @@ def test_the_only_legal_move_leads_by_everything():
     # After 3. Qxf7+ taking the queen is the only legal move.
     played = game("1. e4 e5 2. Qh5 Nc6 3. Qxf7+ Kxf7", player_is_white=False)
     assert moves_of(played, lines={5: ("e8f7",)}, seconds={5: None})[-1].lead == 100
+
+
+def test_a_move_keeps_the_best_play_before_and_after_it():
+    first, *_ = moves_of(game("1. e4 e5"), lines={0: ("d2d4", "d7d5"), 1: ("c7c5", "g1f3")})
+    assert (first.line, first.reply) == (("d2d4", "d7d5"), ("c7c5", "g1f3"))
+
+
+def test_a_move_keeps_the_forced_mates_before_and_after_it():
+    first, *_ = moves_of(game("1. e4 e5"), mates={0: 3, 1: -2})
+    assert (first.mate, first.reply_mate) == (3, -2)

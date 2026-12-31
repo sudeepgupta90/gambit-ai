@@ -6,7 +6,7 @@ import chess
 import chess.engine
 import pytest
 
-from gambit_ai.analysis import LINE_PLIES, MIN_PLIES, Engine, analyse_games, evaluate_game, ply_count, settings_key
+from gambit_ai.analysis import LINE_PLIES, MIN_PLIES, Engine, analyse_games, evaluate_game, ply_count, settings_key, settled_at
 from gambit_ai.chesscom import Game
 from gambit_ai.stockfish import find_stockfish
 from gambit_ai.store import PositionEval, Store
@@ -299,3 +299,26 @@ def test_real_stockfish_scores_the_second_best_move():
     with Engine(str(STOCKFISH)) as engine:
         cp, best, _, _, second = engine.evaluate(chess.Board("6k1/5ppp/8/3q4/8/8/3Q1PPP/6K1 w - - 0 1"), 12)
     assert best == "d2d5" and cp > 500 > second
+
+
+@pytest.mark.parametrize("best_moves, best, settled", [
+    ({1: "a", 2: "a", 3: "a"}, "a", 1),
+    ({1: "a", 2: "b", 3: "a"}, "a", 3),
+    ({1: "b", 2: "a", 3: "a"}, "a", 2),
+    ({1: "a", 2: "a", 3: "b"}, "a", None),
+    ({}, "a", None),
+])
+def test_the_depth_from_which_the_best_move_stays(best_moves, best, settled):
+    assert settled_at(best_moves, best) == settled
+
+
+@pytest.mark.skipif(STOCKFISH is None, reason="needs Stockfish")
+def test_settling_does_not_depend_on_earlier_searches():
+    board = chess.Board("3r1rk1/pp3pbp/6p1/Q1p1q3/2P1P3/1P1p2P1/P4PBP/3RR1K1 b - - 0 20")
+    with Engine(str(STOCKFISH)) as engine:
+        engine.evaluate(board, 14)
+        after_a_deep_search = engine.settles_at(board, "d3d2")
+    with Engine(str(STOCKFISH)) as engine:
+        alone = engine.settles_at(board, "d3d2")
+    assert alone == after_a_deep_search
+    assert alone > 5  # with a memory of the deep search it would be found almost at once
