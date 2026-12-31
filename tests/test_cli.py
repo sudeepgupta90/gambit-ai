@@ -355,13 +355,13 @@ def test_missing_engine_is_installed(root, chesscom, capsys):
 
     assert installs == [root]
     assert set(engines.started) == {str(path)}
-    assert "81 MB" in capsys.readouterr().err
+    assert "about 80 MB" in capsys.readouterr().err
 
 
 def test_present_engine_is_not_installed(root, chesscom, capsys):
     assert run(root, chesscom) == 0  # `run` fails the test if it installs
 
-    assert "81 MB" not in capsys.readouterr().err
+    assert "about 80 MB" not in capsys.readouterr().err
 
 
 def test_failed_install(root, chesscom, capsys):

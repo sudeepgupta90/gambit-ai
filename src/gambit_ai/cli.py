@@ -398,7 +398,7 @@ def _facts(
         return [], {}
     path = find_stockfish(settings.stockfish, tools.root)
     if path is None:
-        _say("No Stockfish found. Downloading it (81 MB) to engines/stockfish...")
+        _say("No Stockfish found. Downloading it (about 80 MB) to the engines folder...")
         path = tools.install(tools.root)
 
     def derived(key: str) -> list[GameFacts]:
