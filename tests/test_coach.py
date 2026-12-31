@@ -125,7 +125,7 @@ def test_the_summary_says_what_decided_the_game(serve, two_games):
 
 
 @pytest.mark.parametrize("tool, arguments", [
-    ("recent_games", {}), ("game_summary", {}), ("explain_move", dict(move=3)),
+    ("recent_games", {}), ("game_summary", {}), ("explain_move", dict(move=3)), ("report", {}),
 ])
 def test_no_answer_names_anybody_or_links_to_the_game(serve, two_games, tool, arguments):
     text = serve(two_games)(tool, **arguments).lower()
@@ -198,6 +198,66 @@ def test_the_folder_can_be_named(serve, two_games, root, tmp_path_factory):
     assert "Played: 3. Nc3" in call("explain_move", move=3)
 
 
+def test_the_report_is_about_all_games_of_the_days_asked_for(serve, two_games):
+    call = serve(two_games)
+    text = call("report")
+    assert text.startswith("# Chess report for the player: last 180 days") and "2 games" in text
+    assert "## Openings" in text or "## Your games in numbers" in text
+    recent = call("report", days=2)
+    assert "last 2 days" in recent and "1 game," in recent
+    call("report", days=0, fails=True)
+    call("report", days=366, fails=True)
+
+
+def test_the_report_names_games_so_that_the_other_tools_can_open_them(serve, record):
+    # Alice resigns level positions, which the report gives as examples.
+    lost = dict(username="Alice", rating=1000, result="resigned")
+    games = [record(n, ended=NOW - timedelta(days=n), white=lost, black=dict(username="Bob", rating=1000, result="win"))
+             for n in range(1, 7)]
+    call = serve(FakeChessCom({(2026, 12): games}))
+    text = call("report")
+    shown = [f"game {name(NOW - timedelta(days=n))}" for n in range(1, 7)]
+    assert any(game in text for game in shown)
+    assert "](" not in text and "http" not in text
+
+
+def test_a_report_in_a_chat_does_not_start_half_an_hour_of_analysis(serve, record, monkeypatch):
+    monkeypatch.setattr("gambit_ai.cli.CHAT_GAMES", 2)
+    fetch = FakeChessCom({(2026, 12): [record(n, ended=NOW - timedelta(days=n)) for n in (5, 6)]})
+    engines = FakeEngines()
+    call = serve(fetch, engines)
+    assert "2 games" in call("report")
+    done = engines.evaluations
+    fetch.months[2026, 12] += [record(n, ended=NOW - timedelta(days=n)) for n in (2, 3, 4)]
+    fetch.months[2026, 12].append(record(9, ended=NOW - timedelta(days=1), pgn=SHORT_PGN))
+    text = call("report")
+    assert engines.evaluations == done
+    assert "Note: 3 games are not analysed yet and not in this report" in text and "gambit report" in text
+    assert "2 games" in text
+
+
+def test_after_an_update_of_stockfish_the_chat_does_not_analyse_everything_again(serve, two_games, monkeypatch):
+    call = serve(two_games)
+    call("report")
+    monkeypatch.setattr("gambit_ai.cli.CHAT_GAMES", 1)
+    monkeypatch.setattr("gambit_ai.cli.settings_key", lambda name: "a newer Stockfish")
+    assert "2 games are not analysed yet" in call("report", fails=True)
+
+
+def test_without_any_analysed_game_the_player_is_sent_to_the_terminal(serve, two_games, monkeypatch):
+    monkeypatch.setattr("gambit_ai.cli.CHAT_GAMES", 1)
+    assert "gambit report" in serve(two_games)("report", fails=True)
+
+
+def test_the_report_without_games_or_internet(serve, two_games):
+    call = serve(two_games)
+    assert "No games found" in serve(FakeChessCom())("report", fails=True)
+    call("report")
+    two_games.errors = {None: NetworkError("no answer for alice")}
+    text = call("report")
+    assert "may be missing" in text and "alice" not in text and "2 games" in text
+
+
 def test_every_tool_says_what_it_is_for(serve, two_games):
     async def ask(server):
         async with Client(server) as client:
@@ -205,10 +265,11 @@ def test_every_tool_says_what_it_is_for(serve, two_games):
 
     server = serve(two_games).server
     tools = asyncio.run(ask(server))
-    assert {tool.name for tool in tools} == {"recent_games", "game_summary", "explain_move"}
+    assert {tool.name for tool in tools} == {"recent_games", "game_summary", "explain_move", "report"}
     for tool in tools:
         assert tool.description and not tool.annotations.destructive_hint
         assert all("description" in field for field in tool.input_schema["properties"].values())
+    assert "luck" in next(tool.description for tool in tools if tool.name == "report")
     assert "explain_move" in server.instructions and "game_summary" in server.instructions
 
 

@@ -43,6 +43,7 @@ from gambit_ai.wording import count_games
 
 FAILURES_SHOWN = 5
 FIRST_LOOK = 40  # games, a few minutes of analysis; only worth it if as many are left
+CHAT_GAMES = 10  # new games to analyse while a chat waits, about 40 seconds
 FIRST_RUN = "Analysing your games. A first run can take half an hour. Ctrl-C keeps what is done."
 ADDRESS = re.compile(r"(?:https?://)?(?:[\w-]+\.)*(chess\.com|lichess\.org)(/.*)", re.IGNORECASE)
 # A player's own link has 12 characters, of which the first 8 name the game.
@@ -395,17 +396,54 @@ def _coach(settings: Settings, tools: Tools) -> None:
             raise CommandError(str(error) if error else f"No games found in the last {settings.days} days.")
         return games, f"{error}. Some games may be missing." if error else None
 
+    def report(days: int | None) -> tuple[str, list[Game], str | None]:
+        now, period = current(), replace(settings, days=days or settings.days)
+        since = now.now - timedelta(days=period.days)
+        notes = []
+        with Store(tools.root / "data" / "gambit.db") as store:
+            error = _download(store, period, since, now)
+            games = store.games(period.username, int(since.timestamp()), period.time_class, period.site)
+            if not games:
+                raise CommandError(str(error) if error else f"No games found in the last {period.days} days.")
+            if error:
+                notes.append(f"{error}. Some games may be missing.")
+            key = _evaluated_with(settings, now)
+            new = {game.id for game in games if not store.evals(game.id, key) and ply_count(game) >= MIN_PLIES}
+            if len(new) > CHAT_GAMES:
+                games = [game for game in games if game.id not in new]
+                notes.append(
+                    f"{len(new)} games are not analysed yet and not in this report. To add them, the player can run "
+                    "gambit report in a terminal."
+                )
+            facts, failed = _facts(games, store, period, now, "Analysing the new games.")
+        if failed:
+            notes.append(f"{count_games(len(failed))} could not be analysed.")
+        if not facts:
+            raise CommandError(" ".join(notes) or "These games are too short to analyse.")
+        return render(facts, period.days, [], "the player", period.time_class), games, " ".join(notes) or None
+
     create_server(
         Desk(
             recent=recent,
             stored=stored,
             open=lambda link: _open_game(settings, current(), link),
             sheet=lambda facts, move: _sheet(facts, move, settings, current()),
+            report=report,
             errors=(CommandError, EngineSetupError, OSError, sqlite3.Error),
             username=settings.username,
             root=tools.root,
         )
     ).run()
+
+
+def _evaluated_with(settings: Settings, tools: Tools) -> str:
+    """Return the key of the evaluations that the present Stockfish makes."""
+    path = str(find_stockfish(settings.stockfish, tools.root) or tools.install(tools.root))
+    try:
+        with tools.engine_factory(path) as engine:
+            return settings_key(engine.name)
+    except (OSError, chess.engine.EngineError) as error:
+        raise CommandError(f"Could not run Stockfish at {path}: {error}") from error
 
 
 def _sheet(facts: GameFacts, number: int, settings: Settings, tools: Tools) -> str:

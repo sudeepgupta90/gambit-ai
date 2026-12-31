@@ -19,11 +19,15 @@ from gambit_ai.facts import GameFacts
 from gambit_ai.game import RESULTS, render_game
 
 LINK = re.compile(r"https?://\S+")
+MARKDOWN_LINK = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
+PUZZLES = "https://lichess.org/training/"
 NAME = "%Y-%m-%d %H:%M:%S"
 INSTRUCTIONS = (
     "The chess games of the person you are talking to, analysed by gambit and Stockfish. "
     "If they ask about a move of their last game, call explain_move with only the number of the move. For another "
     "game, find its name with recent_games. If they ask why they lost, or name no move, start with game_summary. "
+    "If they ask what to study, or about their weaknesses, openings, style, results or progress over many games, call "
+    "report and follow what it says about luck. "
     "Follow the rules at the end of explain_move, and do not judge positions yourself. Say nothing about the rest of "
     "a game before you have looked at its game_summary. For questions like "
     '"what if I had played this?", use the tools of a chess engine server if there is one; if not, say that you '
@@ -47,6 +51,7 @@ class Desk:
     stored: Callable[[], list[Game]]  # all that are on this computer
     open: Callable[[str | None], tuple[GameFacts, str | None]]  # by link; the same for one game, without one the latest
     sheet: Callable[[GameFacts, int], str]
+    report: Callable[[int | None], tuple[str, list[Game], str | None]]  # on so many days; and the games it is about
     errors: tuple[type[Exception], ...]
     username: str
     root: Path
@@ -114,7 +119,41 @@ def create_server(desk: Desk) -> MCPServer:
 
         return answer(work)
 
+    @tool
+    def report(
+        days: Annotated[int | None, Field(description="How many days back. Leave it out for the usual period.", ge=1, le=365)] = None,
+    ) -> str:
+        """Get the report on all the player's recent games: what to learn, costliest mistakes, themes, openings, style.
+
+        Pick what answers the question instead of repeating the whole report. The games it names can be opened with the
+        other tools. Reports on two periods differ by luck alone, so never call a difference between them an
+        improvement or a decline, or give a reason for it. If the player asks whether they got better, give their
+        rating and score, say that the other numbers cannot show it, and send them to gambit progress in a terminal,
+        which tests for luck.
+        """
+
+        def work():
+            text, games, note = desk.report(days)
+            return _name_games(text, games), note
+
+        return answer(work)
+
     return server
+
+
+def _name_games(text: str, games: list[Game]) -> str:
+    """Turn links to games into names that the other tools take, and leave out links to boards."""
+    names = {game.id: _name(game) for game in games}
+
+    def shown(match: re.Match) -> str:
+        label, target = match.groups()
+        if target in names:
+            return f"game {names[target]}" if label.lower() in ("game", "this game") else f"{label} (game {names[target]})"
+        if target.startswith(PUZZLES):
+            return f"{label} (lichess.org/training/{target.removeprefix(PUZZLES)})"
+        return label
+
+    return MARKDOWN_LINK.sub(shown, text)
 
 
 def _find(name: str | None, desk: Desk) -> str | None:
