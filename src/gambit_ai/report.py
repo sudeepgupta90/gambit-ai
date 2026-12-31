@@ -36,6 +36,20 @@ from gambit_ai.patterns import (
     summarise,
 )
 from gambit_ai.scoring import LAST_OPENING_MOVE
+from gambit_ai.style import (
+    CASTLING,
+    CHECKS,
+    CLASSICAL,
+    HYPERMODERN,
+    MIN_GAMES,
+    PACE,
+    ROMANTIC,
+    TAKING,
+    Example,
+    Habit,
+    Style,
+    find_style,
+)
 from gambit_ai.themes import ALLOWED, CENTRE, MEANINGS, Theme, find_themes
 from gambit_ai.wording import (
     ACTIONS,
@@ -103,9 +117,49 @@ CAUSE_HINTS = {
 }
 PHASES = {"opening": "Opening (to move 10)", "middlegame": "Middlegame", "endgame": "Endgame (few pieces left)"}
 
+HABITS = {
+    TAKING: "Took, when something could be taken",
+    CHECKS: "Gave check, when one was possible",
+    CASTLING: "Castled queenside, when castling",
+    PACE: "Time for a move",
+}
+TENDENCIES = {
+    (TAKING, -1): "You leave pieces and pawns facing each other more often than your opponents do.",
+    (TAKING, 1): "You take and trade more readily than your opponents do.",
+    (CHECKS, -1): "You are less drawn to a check just because it is there.",
+    (CHECKS, 1): "You like to give check.",
+    (CASTLING, -1): "You castle queenside less often. This goes with the openings you choose.",
+    (CASTLING, 1): "You castle queenside more often. This goes with the openings you choose.",
+    (PACE, -1): "You decide faster.",
+    (PACE, 1): "You take more time.",
+}
+# The link between habits and schools is a reading of chess books. No games of these players were measured.
+CLOSEST = {
+    ROMANTIC: (
+        "the Romantics",
+        "You take more and check more when you have the choice. The attacking players of the 19th century also looked "
+        "for open lines and forcing moves first.",
+    ),
+    CLASSICAL: (
+        "the Classical school",
+        "You take more but check less when you have the choice. Players like Capablanca also liked to trade into clear "
+        "positions, and did not hurry the attack.",
+    ),
+    HYPERMODERN: (
+        "the Hypermoderns",
+        "You take less and check less when you have the choice. Players like Nimzowitsch also liked to hold back "
+        "first, and to act later.",
+    ),
+}
 
-def render(games: list[GameFacts], days: int, notices: list[str], username: str, time_class: str) -> str:
-    """Return the report on the player's games of the last `days` days."""
+
+def render(
+    games: list[GameFacts], days: int, notices: list[str], username: str, time_class: str, schools: str | None = None
+) -> str:
+    """Return the report on the player's games of the last `days` days.
+
+    `schools` is the link from the report to the page about the schools of chess, if there is one.
+    """
     kind = "" if time_class == "all" else f"{time_class} "
     blocks = [f"# Chess report for {username}: last {days} days"]
     notes = [f"**Note:** {notice}" for notice in notices]
@@ -126,6 +180,7 @@ def render(games: list[GameFacts], days: int, notices: list[str], username: str,
             *_chances(chances),
             *_openings(context, len(games)),
             *_leaks(leaks),
+            *_style(find_style(games), len(games), schools),
             *_numbers(context),
             FOOTNOTE,
         ]
@@ -540,6 +595,71 @@ def _leaks(leaks: list[Leak]) -> list[str]:
         "The move to play instead was the computer's choice in most of the games that reached the position.",
         table(["Position after", "Reached in", "Costly move", "Play instead", "Win-chance points lost, on average"], rows),
     ]
+
+
+def _style(style: Style | None, games: int, schools: str | None) -> list[str]:
+    heading = "## Your playing style"
+    if style is None:
+        return [
+            heading,
+            f"This needs at least {MIN_GAMES} analysed games, and this report has {games}. With fewer, luck would "
+            "decide the answer. A longer period (`--days`) may add games.",
+        ]
+    page = [f"To read on, for fun: [The schools of chess]({schools})."] if schools else []
+    if not style.habits:
+        return [
+            heading,
+            "Your games cannot be compared with your opponents' here. That needs enough games with both colours, "
+            "because White is compared with White and Black with Black.",
+            *page,
+        ]
+    leans = [TENDENCIES[habit.key, habit.lean] for habit in style.habits if habit.lean]
+    return [
+        heading,
+        "What you tend to do, next to what your opponents did in the same games. Style is neither good nor bad. The "
+        "rows on taking and checks count only level positions with more than one good move, where a good move was "
+        "played. So they show taste, not mistakes. The openings you play have a part in it too.",
+        table(["Habit", "You", "Opponents", "By comparison"], [_habit_row(habit) for habit in style.habits]),
+        " ".join(leans)
+        or "None of this is clearly different from your opponents. More games may show smaller differences.",
+        *(["\n".join(_style_example(example) for example in style.examples)] if style.examples else []),
+        _closest(style.school),
+        *page,
+    ]
+
+
+def _habit_row(habit: Habit) -> str:
+    if habit.key == PACE:
+        mine, theirs = f"{habit.mine:.0f} seconds", f"{habit.theirs:.0f} seconds"
+        verdict = {-1: "faster", 1: "slower"}
+    else:
+        mine, theirs = f"{habit.mine:.0%}", f"{habit.theirs:.0%}"
+        verdict = {-1: "less often", 1: "more often"}
+    return f"| {HABITS[habit.key]} | {mine} | {theirs} | {verdict.get(habit.lean, 'no clear difference')} |"
+
+
+def _style_example(example: Example) -> str:
+    move, other = example.move, example.other
+    left = "trade with" if example.key == TAKING else "give check with"
+    if move.played == move.best:
+        text = f"you could {left} {other} and played {move.played} instead, the computer's first choice"
+    else:
+        text = f"you played {move.played}, although the computer slightly preferred the quiet {other}"
+    board = board_link(move.fen, move.game.player_is_white)
+    return f"- [Move {move.move_number}]({board}): {text}. [Game]({move.game.id})"
+
+
+def _closest(school: str | None) -> str:
+    if school is None:
+        return (
+            "**Closest school: no clear lean.** A school is named only if both taking and checks clearly differ from "
+            "your opponents, in a way that fits its ideas."
+        )
+    name, reason = CLOSEST[school]
+    return (
+        f"**Closest school: {name}.** {reason} This is a loose link made from reading chess books, not a measurement, "
+        "and it does not say that you play like them."
+    )
 
 
 def _numbers(context: Context) -> list[str]:

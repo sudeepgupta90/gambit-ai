@@ -539,3 +539,62 @@ def test_centre_pushes_have_their_own_wording():
 
 def test_no_themes_section_without_a_theme():
     assert "Themes to study" not in render([facts(*hanging(3))], 180, [], "sample", "all")
+
+
+def style_section(games, schools=None):
+    return render(games, 180, [], "sample", "all", schools).split("## Your playing style\n")[1].split("\n## ")[0]
+
+
+def test_style_needs_a_hundred_games():
+    section = style_section([facts(number=n) for n in range(99)], "../schools.md")
+    assert "needs at least 100 analysed games, and this report has 99" in section
+    assert "|" not in section and "school" not in section
+
+
+def styled(mine, theirs, **options):
+    from test_style import games
+
+    return games(100, mine, theirs, **options)
+
+
+def test_style_compares_and_names_the_closest_school():
+    section = style_section(styled(dict(took=2, checked=2), dict(took=6, checked=6)), "../schools.md")
+    assert "| Took, when something could be taken | 20% | 60% | less often |" in section
+    assert "| Gave check, when one was possible | 20% | 60% | less often |" in section
+    assert "you could trade with Nxe5 and played Be7 instead" in section
+    assert "**Closest school: the Hypermoderns.**" in section and "not a measurement" in section
+    assert "[The schools of chess](../schools.md)" in section
+    assert "Do this" not in section
+
+
+def test_style_without_the_schools_page_has_no_link():
+    assert "](../" not in style_section(styled(dict(took=2), dict(took=6)))
+
+
+def test_style_can_find_no_clear_lean():
+    section = style_section(styled(dict(took=4, checked=4), dict(took=4, checked=4)))
+    assert "| Took, when something could be taken | 40% | 40% | no clear difference |" in section
+    assert "**Closest school: no clear lean.**" in section
+    assert "- [Move" not in section
+
+
+def test_style_shows_the_pace_in_seconds():
+    section = style_section(styled(dict(seconds=10.0), dict(seconds=20.0)))
+    assert "| Time for a move | 10 seconds | 20 seconds | faster |" in section
+
+
+def test_style_cannot_compare_one_colour():
+    section = style_section(styled(dict(took=2), dict(took=6), colours=(True,)), "../schools.md")
+    assert "with both colours" in section
+    assert "|" not in section and "Closest" not in section
+
+
+def test_a_player_who_takes_gets_such_an_example():
+    from dataclasses import replace
+
+    games = styled(dict(took=6), dict(took=2))
+    for g in games:
+        g.moves[:] = [replace(m, best="Bd3", loss=1.0) if "x" in m.played else m for m in g.moves]
+    section = style_section(games)
+    assert "you played Nxe5, although the computer slightly preferred the quiet Bd3. [Game](" in section
+    assert "You take and trade more readily" in section

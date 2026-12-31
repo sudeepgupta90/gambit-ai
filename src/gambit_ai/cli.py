@@ -2,6 +2,7 @@
 
 import itertools
 import logging
+import os
 import re
 import sqlite3
 import sys
@@ -183,17 +184,23 @@ def _run(command, options: dict, args: tuple, tools: Tools) -> int:
 def _report(settings: Settings, tools: Tools) -> None:
     name = f"{_today(tools)}-{_file_name(settings)}-{settings.time_class}-{settings.days}-days.md"
     path = tools.root / "data" / "reports" / name
+    schools = _link(path, tools.root / "docs" / "schools-of-chess.md")
 
     def first_look(facts: list[GameFacts], left: int) -> None:
         notice = (
             f"This is a first look at {count_games(len(facts))}, starting with your newest. Another {left} are still being "
             "analysed, and the full report will replace this one."
         )
-        _save(render(facts, settings.days, [notice], _player(settings), settings.time_class), path)
+        _save(render(facts, settings.days, [notice], _player(settings), settings.time_class, schools), path)
         _say(f"\nFirst look saved to {path}. The full report will replace it.")
 
     facts, notices = _recent_facts(settings, tools, "report", first_look=first_look)
-    _publish(render(facts, settings.days, notices, _player(settings), settings.time_class), path, "Report")
+    _publish(render(facts, settings.days, notices, _player(settings), settings.time_class, schools), path, "Report")
+
+
+def _link(source: Path, page: Path) -> str | None:
+    """Return the link from one file to another, or None if the page is not there."""
+    return Path(os.path.relpath(page, source.parent)).as_posix() if page.is_file() else None
 
 
 def _plan(settings: Settings, tools: Tools, new: bool) -> None:
