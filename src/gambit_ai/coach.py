@@ -26,8 +26,8 @@ INSTRUCTIONS = (
     "The chess games of the person you are talking to, analysed by gambit and Stockfish. "
     "If they ask about a move of their last game, call explain_move with only the number of the move. For another "
     "game, find its name with recent_games. If they ask why they lost, or name no move, start with game_summary. "
-    "If they ask what to study, or about their weaknesses, openings, style, results or progress over many games, call "
-    "report and follow what it says about luck. "
+    "If they ask what to study, or about their weaknesses, openings, style or results over many games, call "
+    "report; if they ask whether they got better, call progress. Follow what these say about luck. "
     "Follow the rules at the end of explain_move, and do not judge positions yourself. Say nothing about the rest of "
     "a game before you have looked at its game_summary. For questions like "
     '"what if I had played this?", use the tools of a chess engine server if there is one; if not, say that you '
@@ -52,6 +52,7 @@ class Desk:
     open: Callable[[str | None], tuple[GameFacts, str | None]]  # by link; the same for one game, without one the latest
     sheet: Callable[[GameFacts, int], str]
     report: Callable[[int | None], tuple[str, list[Game], str | None]]  # on so many days; and the games it is about
+    progress: Callable[[int | None], tuple[str, str | None]]  # in the last so many days, against as many before
     errors: tuple[type[Exception], ...]
     username: str
     root: Path
@@ -127,14 +128,34 @@ def create_server(desk: Desk) -> MCPServer:
 
         Pick what answers the question instead of repeating the whole report. The games it names can be opened with the
         other tools. Reports on two periods differ by luck alone, so never call a difference between them an
-        improvement or a decline, or give a reason for it. If the player asks whether they got better, give their
-        rating and score, say that the other numbers cannot show it, and send them to gambit progress in a terminal,
-        which tests for luck.
+        improvement or a decline, or give a reason for it. Whether the player got better is a question for progress.
         """
 
         def work():
             text, games, note = desk.report(days)
             return _name_games(text, games), note
+
+        return answer(work)
+
+    @tool
+    def progress(
+        recent_days: Annotated[
+            int | None,
+            Field(
+                description="Compare the last so many days with as many days before them. Leave it out for the usual period.",
+                ge=1,
+                le=182,
+            ),
+        ] = None,
+    ) -> str:
+        """Say whether the player got better, tested for luck, and how the focuses of their plan went.
+
+        Call a change real only if the last column does, and say plainly if it finds none. Give no reason for a change:
+        the numbers do not know it. The player can see their rating with recent_games.
+        """
+
+        def work():
+            return desk.progress(recent_days)
 
         return answer(work)
 

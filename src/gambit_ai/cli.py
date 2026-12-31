@@ -30,7 +30,7 @@ from gambit_ai.chesscom import (
 )
 from gambit_ai.config import ConfigError, Settings, load_settings
 from gambit_ai.facts import GameFacts, derive
-from gambit_ai.focus import load_week, save_week
+from gambit_ai.focus import Chosen, load_week, save_week
 from gambit_ai.game import render_game
 from gambit_ai.plan import render_plan
 from gambit_ai.progress import first_day, render_progress
@@ -243,19 +243,29 @@ def _plan(settings: Settings, tools: Tools, new: bool) -> None:
 
 
 def _show_progress(settings: Settings, tools: Tools) -> None:
-    stored = _week_file(settings, tools)
-    week, today = load_week(stored), _today(tools)
-    history = week.history if week else ()
-    since = datetime.combine(first_day(history, settings.days, today), time())
-    # The focuses are compared with games from before them, which can be older than --days.
-    facts, notices = _recent_facts(settings, tools, "progress report", since.astimezone(timezone.utc))
-    if stored.exists() and not week:
-        notices.append(f"Your earlier plans could not be read from {stored.name}, so they are not in this progress report.")
+    today = _today(tools)
+    history, since, unreadable = _focuses(settings, tools)
+    facts, notices = _recent_facts(settings, tools, "progress report", since)
+    notices += unreadable
     text = render_progress(
         facts, history, settings.days, notices, _player(settings), settings.time_class, tools.now, _site_option(settings)
     )
     name = f"{today}-{_file_name(settings)}-{settings.time_class}-{settings.days}-days.md"
     _publish(text, tools.root / "data" / "progress" / name, "Progress")
+
+
+def _focuses(settings: Settings, tools: Tools) -> tuple[tuple[Chosen, ...], datetime, list[str]]:
+    """Return what the player worked on, from when games are needed to judge it, and a notice if it cannot be read."""
+    stored = _week_file(settings, tools)
+    week = load_week(stored)
+    history = week.history if week else ()
+    # The focuses are compared with games from before them, which can be older than --days.
+    since = datetime.combine(first_day(history, settings.days, _today(tools)), time()).astimezone(timezone.utc)
+    if week or not stored.exists():
+        return history, since, []
+    return history, since, [
+        f"Your earlier plans could not be read from {stored.name}, so they are not in this progress report."
+    ]
 
 
 def _week_file(settings: Settings, tools: Tools) -> Path:
@@ -396,9 +406,8 @@ def _coach(settings: Settings, tools: Tools) -> None:
             raise CommandError(str(error) if error else f"No games found in the last {settings.days} days.")
         return games, f"{error}. Some games may be missing." if error else None
 
-    def report(days: int | None) -> tuple[str, list[Game], str | None]:
-        now, period = current(), replace(settings, days=days or settings.days)
-        since = now.now - timedelta(days=period.days)
+    def analysed(period: Settings, now: Tools, since: datetime, output: str) -> tuple[list[GameFacts], list[Game], list[str]]:
+        """Return the facts, their games, and notes. Unlike a command, leave out new games if they would take long."""
         notes = []
         with Store(tools.root / "data" / "gambit.db") as store:
             error = _download(store, period, since, now)
@@ -412,15 +421,30 @@ def _coach(settings: Settings, tools: Tools) -> None:
             if len(new) > CHAT_GAMES:
                 games = [game for game in games if game.id not in new]
                 notes.append(
-                    f"{len(new)} games are not analysed yet and not in this report. To add them, the player can run "
-                    "gambit report in a terminal."
+                    f"{count_games(len(new))} {'is' if len(new) == 1 else 'are'} not analysed yet and not in this "
+                    f"{output}. To add them, the player can run gambit report in a terminal."
                 )
             facts, failed = _facts(games, store, period, now, "Analysing the new games.")
         if failed:
             notes.append(f"{count_games(len(failed))} could not be analysed.")
         if not facts:
             raise CommandError(" ".join(notes) or "These games are too short to analyse.")
+        return facts, games, notes
+
+    def report(days: int | None) -> tuple[str, list[Game], str | None]:
+        now, period = current(), replace(settings, days=days or settings.days)
+        facts, games, notes = analysed(period, now, now.now - timedelta(days=period.days), "report")
         return render(facts, period.days, [], "the player", period.time_class), games, " ".join(notes) or None
+
+    def progress(recent_days: int | None) -> tuple[str, str | None]:
+        # The page compares the two halves of a period.
+        now, period = current(), replace(settings, days=2 * recent_days if recent_days else settings.days)
+        history, since, unreadable = _focuses(period, now)
+        facts, _, notes = analysed(period, now, since, "answer")
+        text = render_progress(
+            facts, history, period.days, [], "the player", period.time_class, now.now, _site_option(period)
+        )
+        return text, " ".join(notes + unreadable) or None
 
     create_server(
         Desk(
@@ -429,6 +453,7 @@ def _coach(settings: Settings, tools: Tools) -> None:
             open=lambda link: _open_game(settings, current(), link),
             sheet=lambda facts, move: _sheet(facts, move, settings, current()),
             report=report,
+            progress=progress,
             errors=(CommandError, EngineSetupError, OSError, sqlite3.Error),
             username=settings.username,
             root=tools.root,

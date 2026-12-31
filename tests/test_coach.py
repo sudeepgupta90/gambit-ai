@@ -11,6 +11,7 @@ from mcp.server.mcpserver import MCPServer
 
 from gambit_ai.chesscom import NetworkError, UnknownPlayer
 from gambit_ai.cli import main
+from gambit_ai.focus import Chosen, Focus, Week, save_week
 from test_cli import NOW, SHORT_PGN, FakeChessCom, FakeEngines, no_real_stockfish, record, root  # noqa: F401
 
 LATER = "1. d4 d5 2. c4 e6 3. Nc3 Nf6 4. Bg5 Be7 5. e3 O-O 6. Nf3 h6 0-1"
@@ -126,6 +127,7 @@ def test_the_summary_says_what_decided_the_game(serve, two_games):
 
 @pytest.mark.parametrize("tool, arguments", [
     ("recent_games", {}), ("game_summary", {}), ("explain_move", dict(move=3)), ("report", {}),
+    ("progress", {}),
 ])
 def test_no_answer_names_anybody_or_links_to_the_game(serve, two_games, tool, arguments):
     text = serve(two_games)(tool, **arguments).lower()
@@ -221,6 +223,36 @@ def test_the_report_names_games_so_that_the_other_tools_can_open_them(serve, rec
     assert "](" not in text and "http" not in text
 
 
+def test_progress_compares_the_newer_half_with_the_older(serve, record, root, monkeypatch):
+    fetch = FakeChessCom({(2026, 12): [record(n, ended=NOW - timedelta(days=n)) for n in (2, 3, 15)]})
+    call = serve(fetch)
+    text = call("progress", recent_days=10)
+    assert text.startswith("# Progress for the player")
+    assert "## The last 10 days against the 10 days before" in text
+    assert "Before (1 game)" in text and "Now (2 games)" in text
+    call("progress", recent_days=0, fails=True)
+    # The same analysis as before a report: never long, and it says what is missing.
+    monkeypatch.setattr("gambit_ai.cli.CHAT_GAMES", 0)
+    fetch.months[2026, 12].append(record(9, ended=NOW - timedelta(days=1)))
+    text = call("progress", recent_days=10)
+    assert "Note: 1 game is not analysed yet" in text and "Now (2 games)" in text
+
+
+def test_progress_follows_the_focus_of_the_plan(serve, record, root):
+    # The focus began 170 days ago, so games from before the usual 180 days are needed to compare with.
+    focus, started = Focus("wins"), (NOW - timedelta(days=170)).date()
+    path = root / "data" / "plans" / "alice-all.json"
+    save_week(path, Week(focus, started, 1, history=(Chosen(focus, started),)))
+    old = NOW - timedelta(days=300)
+    fetch = FakeChessCom({(2026, 12): [record(1)], (old.year, old.month): [record(2, ended=old)]})
+    call = serve(fetch)
+    text = call("progress")
+    assert "Your latest focus, first chosen on" in text and "| The 180 days before | 1 |" in text
+    path.write_text("not a plan")
+    text = call("progress")
+    assert "earlier plans could not be read" in text and "alice" not in text
+
+
 def test_a_report_in_a_chat_does_not_start_half_an_hour_of_analysis(serve, record, monkeypatch):
     monkeypatch.setattr("gambit_ai.cli.CHAT_GAMES", 2)
     fetch = FakeChessCom({(2026, 12): [record(n, ended=NOW - timedelta(days=n)) for n in (5, 6)]})
@@ -265,7 +297,7 @@ def test_every_tool_says_what_it_is_for(serve, two_games):
 
     server = serve(two_games).server
     tools = asyncio.run(ask(server))
-    assert {tool.name for tool in tools} == {"recent_games", "game_summary", "explain_move", "report"}
+    assert {tool.name for tool in tools} == {"recent_games", "game_summary", "explain_move", "report", "progress"}
     for tool in tools:
         assert tool.description and not tool.annotations.destructive_hint
         assert all("description" in field for field in tool.input_schema["properties"].values())
