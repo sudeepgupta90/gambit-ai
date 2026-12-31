@@ -37,8 +37,8 @@ def test_the_verdict_and_both_lines_with_their_material():
     text = sheet()
     assert "Played: 24. h3, a blunder. The player's win chance went from 95% to 10%." in text
     assert "Better: 24. Qxd5" in text
-    assert "24. Qxd5 g6. At the end of this line the player has won 5 pawns' worth of material." in text
-    assert "24. h3 Rxd2 25. Kh2. At the end of this line the player has lost 9 pawns' worth of material." in text
+    assert "24. Qxd5 g6. At the end of this line the player has won 5 pawns' worth of material and is 9 pawns' worth ahead." in text
+    assert "24. h3 Rxd2 25. Kh2. At the end of this line the player has lost 9 pawns' worth of material and is 5 pawns' worth behind." in text
 
 
 def test_material_that_does_not_change():
@@ -48,7 +48,7 @@ def test_material_that_does_not_change():
 
 def test_what_the_played_move_takes_counts():
     text = sheet(played="Qxd5", best="h3", best_uci="h2h3", line=("h2h3", "g7g6"), reply=("g7g6",))
-    assert "24. Qxd5 g6. At the end of this line the player has won 5 pawns' worth of material." in text
+    assert "24. Qxd5 g6. At the end of this line the player has won 5 pawns' worth of material and is 9 pawns' worth ahead." in text
 
 
 def test_a_line_stops_at_its_last_quiet_moment():
@@ -67,8 +67,8 @@ def test_a_line_that_ends_in_checkmate():
 def test_black_to_move():
     text = sheet(fen=FEN.replace(" w ", " b "), played="h6", best="Rxd2", best_uci="d5d2", line=("d5d2", "g1h1"), reply=("d2d5", "g7g6"))
     assert "Black to move. That is the player" in text
-    assert "24... Rxd2 25. Kh1. At the end of this line the player has won 9 pawns' worth of material." in text
-    assert "24... h6 25. Qxd5 g6. At the end of this line the player has lost 5 pawns' worth of material." in text
+    assert "24... Rxd2 25. Kh1. At the end of this line the player has won 9 pawns' worth of material and is 5 pawns' worth ahead." in text
+    assert "24... h6 25. Qxd5 g6. At the end of this line the player has lost 5 pawns' worth of material and is 9 pawns' worth behind." in text
 
 
 def test_cause_and_theme_are_named():
@@ -135,7 +135,13 @@ def test_it_ends_with_rules_for_the_explainer():
 
 def test_one_pawn():
     text = sheet(fen="6k1/5ppp/8/3p4/8/8/3Q1PPP/6K1 w - - 0 24", reply=("g8f8", "g1h2"))
-    assert "has won 1 pawn's worth of material." in text
+    assert "has won 1 pawn's worth of material and is 9 pawns' worth ahead." in text
+
+
+def test_a_pawn_won_back_is_not_a_pawn_ahead():
+    text = sheet(fen="3r2k1/5ppp/8/3p4/8/8/3R1PPP/6K1 w - - 0 24", best="h4", best_uci="h2h4", line=("h2h4", "g7g6", "d2d5", "g8g7"),
+                 reply=("g8f8",))
+    assert "has won 1 pawn's worth of material and is level." in text
 
 
 def test_an_exchange_that_is_not_over_is_not_counted():
@@ -238,3 +244,4 @@ def test_the_rules_say_what_may_be_read_from_the_board():
     assert "which piece attacks, guards or blocks another" in rules
     assert "If the move was the best or as good" in rules
     assert "without naming a kind" in rules
+    assert "not what happened in the game" in rules

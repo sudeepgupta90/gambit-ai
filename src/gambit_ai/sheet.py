@@ -21,6 +21,7 @@ RULES = f"""## Rules for explaining this move
 1. Say only what the facts above support. Name no other moves, lines or threats, and do not judge the position yourself.
    You may say which piece attacks, guards or blocks another, after checking it square by square in the list of pieces.
    Do not say that a reply is forced or a piece the only one, unless the facts say so.
+   The lines are best play for both sides, not what happened in the game.
    The lines stop early. What comes after them is not known, so do not call the material at their end final.
 2. Ask the player once what they were thinking, before you show the better move. If they just want the answer, give it.
 3. Then explain in a few short sentences, in words that suit their rating: the reason, the better move and the theme.
@@ -157,7 +158,8 @@ def _line(move: MoveFact, line: tuple[str, ...], win: float, mate: str | None) -
         shown = moves[:plies]
         if change:
             done = "won" if change > 0 else "lost"
-            result = f"At the end of this line the player has {done} {_worth(change)} of material."
+            now = _material(material_balance(board, board.turn) + change).removeprefix("the player is ")
+            result = f"At the end of this line the player has {done} {_worth(change)} of material and is {now}."
         else:
             result = "At the end of this line material is as it was."
     return f"{board.variation_san(shown)}. {result}"
