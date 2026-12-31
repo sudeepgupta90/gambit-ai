@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
-from time import sleep
+from time import monotonic, sleep
 from typing import Annotated
 
 import chess.engine
@@ -97,9 +97,9 @@ def main(
     # In a file or a pipe, Windows would use an encoding that lacks letters of some openings.
     sys.stdout.reconfigure(encoding="utf-8")
 
-    def run(command, options: dict, *args) -> int:
+    def run(command, options: dict, *args, folder: Path | None = None) -> int:
         """Run `command(settings, tools, *args)` and return the exit code."""
-        return _run(command, options, args, Tools(root, now, fetch, lichess_opener, engine_factory, install))
+        return _run(command, options, args, Tools(folder or root, now, fetch, lichess_opener, engine_factory, install))
 
     try:
         app(args=argv, prog_name="gambit", obj=run)
@@ -169,6 +169,19 @@ def _game_command(
 ) -> None:
     """Show what decided one of your games."""
     raise typer.Exit(context.obj(_game, {"username": username, "site": site}, link, all_moves, move))
+
+
+@app.command("coach")
+def _coach_command(
+    context: typer.Context,
+    folder: Annotated[
+        Path | None, typer.Option(help="The folder with your data folder, for programs that start elsewhere.")
+    ] = None,
+    username: Username = None,
+    site: Site = None,
+) -> None:
+    """Let a chatbot look up your games. A chat program starts this itself, as an MCP server."""
+    raise typer.Exit(context.obj(_coach, {"username": username, "site": site}, folder=folder and folder.absolute()))
 
 
 def _run(command, options: dict, args: tuple, tools: Tools) -> int:
@@ -308,7 +321,18 @@ def _publish(text: str, path: Path, name: str) -> None:
 def _game(settings: Settings, tools: Tools, link: str | None, all_moves: bool, move: int | None) -> None:
     if all_moves and move is not None:
         raise CommandError("Use either --move or --all-moves.")
-    number = kind = None
+    facts, note = _open_game(settings, tools, link)
+    if note:
+        _say(note)
+    if move is None:
+        sys.stdout.write(render_game(facts, all_moves))
+    else:
+        sys.stdout.write(_sheet(facts, move, settings, tools))
+
+
+def _open_game(settings: Settings, tools: Tools, link: str | None) -> tuple[GameFacts, str | None]:
+    """Return the facts about the game, by default the latest, and what the player must know about the choice."""
+    number = kind = note = None
     if link is not None:
         site, number, kind = _parse_link(link, settings)
         settings = replace(settings, site=site)
@@ -322,7 +346,7 @@ def _game(settings: Settings, tools: Tools, link: str | None, all_moves: bool, m
                 if game is None:
                     raise CommandError(str(network_error))
                 if number is None:
-                    _say(f"{network_error}. This is the latest game already downloaded.")
+                    note = f"{network_error}. This is the latest game already downloaded."
         if game is None:
             if number is None:
                 raise CommandError(f"No games found for {_player(settings)} in the last {settings.days} days.")
@@ -338,10 +362,50 @@ def _game(settings: Settings, tools: Tools, link: str | None, all_moves: bool, m
         raise CommandError(f"Could not analyse {game.id}: {failed[game.id]}")
     if not facts:
         raise CommandError(f"{game.id} is too short to analyse.")
-    if move is None:
-        sys.stdout.write(render_game(facts[0], all_moves))
-    else:
-        sys.stdout.write(_sheet(facts[0], move, settings, tools))
+    return facts[0], note
+
+
+def _coach(settings: Settings, tools: Tools) -> None:
+    """Answer the questions of a chat program until it closes the connection."""
+    try:
+        from gambit_ai.coach import Desk, create_server
+    except ModuleNotFoundError as error:
+        if (error.name or "").split(".")[0] not in ("mcp", "mcp_types", "pydantic"):
+            raise
+        raise CommandError('The coach needs one more library: pip install "gambit-ai[coach]"') from error
+    started = monotonic()
+
+    def no_install(root: Path) -> Path:
+        raise CommandError("There is no Stockfish yet. Run gambit report once in a terminal, which downloads it.")
+
+    def current() -> Tools:
+        """The same tools, at the time it is now: a chat can stay open for days."""
+        return replace(tools, now=tools.now + timedelta(seconds=monotonic() - started), install=no_install)
+
+    def stored() -> list[Game]:
+        with Store(tools.root / "data" / "gambit.db") as store:
+            return store.games(settings.username, since=0, site=settings.site)
+
+    def recent(count: int) -> tuple[list[Game], str | None]:
+        now = current()
+        with Store(tools.root / "data" / "gambit.db") as store:
+            error = _download(store, settings, now.now - timedelta(days=settings.days), now)
+        games = stored()[: -count - 1 : -1]
+        if not games:
+            raise CommandError(str(error) if error else f"No games found in the last {settings.days} days.")
+        return games, f"{error}. Some games may be missing." if error else None
+
+    create_server(
+        Desk(
+            recent=recent,
+            stored=stored,
+            open=lambda link: _open_game(settings, current(), link),
+            sheet=lambda facts, move: _sheet(facts, move, settings, current()),
+            errors=(CommandError, EngineSetupError, OSError, sqlite3.Error),
+            username=settings.username,
+            root=tools.root,
+        )
+    ).run()
 
 
 def _sheet(facts: GameFacts, number: int, settings: Settings, tools: Tools) -> str:
