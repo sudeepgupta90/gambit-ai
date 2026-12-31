@@ -33,6 +33,23 @@ def test_variants_are_skipped(make_record):
     assert parse_game(make_record(rules="chess960"), "alice") is None
 
 
+START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+ENDGAME = "8/8/8/4k3/8/8/4P3/4K3 w - - 0 1"
+
+
+@pytest.mark.parametrize("fen, normal", [(START, True), ("", True), (ENDGAME, False)])
+def test_games_from_a_set_up_position_are_skipped(make_record, fen, normal):
+    assert (parse_game(make_record(initial_setup=fen), "alice") is not None) is normal
+    if fen:
+        record = make_record(pgn=f'[SetUp "1"]\n[FEN "{fen}"]\n\n1. e4 1-0\n')
+        assert (parse_game(record, "alice") is not None) is normal
+
+
+def test_the_position_at_the_end_is_not_a_set_up(make_record):
+    record = make_record(pgn=f'[CurrentPosition "{ENDGAME}"]\n\n1. e4 e5 1-0\n')
+    assert parse_game(record, "alice")
+
+
 def test_games_without_a_pgn_are_skipped(make_record):
     record = make_record()
     del record["pgn"]

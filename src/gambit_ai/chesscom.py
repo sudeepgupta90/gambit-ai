@@ -10,6 +10,8 @@ from http.client import HTTPException
 from urllib.error import HTTPError
 from urllib.parse import quote
 
+import chess
+
 API = "https://api.chess.com/pub/player"
 USER_AGENT = "gambit-ai/0.1"
 TIMEOUT_SECONDS = 30
@@ -19,6 +21,8 @@ LONGEST_PAUSE = 60
 DRAWS = {"agreed", "repetition", "stalemate", "insufficient", "50move", "timevsinsufficient"}
 FAMILY = re.compile(r".*?-(?:Opening|Defense|Game|Gambit|Attack|System)(?=-|$)")
 FIRST_MOVE_NUMBER = re.compile(r"-\d+\.")
+FEN_HEADER = re.compile(r'^\[FEN "([^"]*)"\]', re.MULTILINE)
+UNREADABLE = (KeyError, TypeError, AttributeError)  # what parsing a record raises if a field is missing or odd
 
 
 class UnknownPlayer(Exception):
@@ -58,8 +62,11 @@ class Game:
 
 
 def parse_game(record: dict, username: str) -> Game | None:
-    """Turn an API record into a Game, or None if it is a chess variant, has no moves, or is not theirs."""
-    if record["rules"] != "chess" or "pgn" not in record:
+    """Turn an API record into a Game, or None if it is not one to learn from.
+
+    That is a chess variant, a game from a set-up position, without moves, or not theirs.
+    """
+    if record["rules"] != "chess" or "pgn" not in record or _is_set_up(record):
         return None
     names = [record[colour]["username"].lower() for colour in ("white", "black")]
     if username.lower() not in names:
@@ -80,6 +87,13 @@ def parse_game(record: dict, username: str) -> Game | None:
         opening=opening_family(record.get("eco", "")),
         pgn=record["pgn"],
     )
+
+
+def _is_set_up(record: dict) -> bool:
+    header = FEN_HEADER.search(record["pgn"])
+    starts = (record.get("initial_setup"), header and header[1])
+    # The last two fields only count moves.
+    return any(fen and fen.split()[:4] != chess.STARTING_FEN.split()[:4] for fen in starts)
 
 
 def opening_family(eco_url: str) -> str:

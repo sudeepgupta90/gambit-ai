@@ -88,6 +88,16 @@ def test_leaving_a_piece_undefended():
     assert cause(fen, "e3e4", "g1f2 g8f7", "d8d4 g1f2") == Cause("hanging")
 
 
+def test_letting_a_pawn_promote_is_not_leaving_a_piece_hanging():
+    fen = "8/6k1/8/8/8/8/K3p2R/8 w - - 0 1"
+    assert cause(fen, "h2h3", "h2e2 g7g6", "e2e1q a2b2") == Cause("allowed_tactic", "promotion")
+
+
+def test_a_pawn_that_takes_a_piece_and_promotes_took_what_was_hanging():
+    fen = "8/6k1/8/8/8/8/K3p2R/3R4 w - - 0 1"
+    assert cause(fen, "h2h3", "h2e2 g7g6", "e2d1q a2b2") == Cause("hanging")
+
+
 def test_missing_a_free_piece():
     fen = "6k1/8/8/3n4/8/8/8/3R2K1 w - - 0 1"
     assert cause(fen, "g1f1", "d1d5 g8f7", "d5f6 f1g1") == Cause("missed_material")

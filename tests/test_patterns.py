@@ -125,6 +125,10 @@ def test_a_mating_attack_counts_once_under_its_first_length():
     assert chances(attack[0], fact(), attack[2]) == {"mate in 3": (1, 0, 1), "mate in 1": (1, 0, 1)}
 
 
+def test_a_mate_given_up_is_missed_even_if_the_next_move_allows_another():
+    assert chances(mate(3, kept=False), mate(2), mate(1, played="Qa4#")) == {"mate in 3": (0, 1, 1)}
+
+
 def test_a_slower_win_does_not_find_a_mate_in_one():
     slower = [mate(1), mate(1, best_uci="a1a2", played="Qa2#")]
     assert chances(*slower) == {"mate in 1": (0, 1, 1)}

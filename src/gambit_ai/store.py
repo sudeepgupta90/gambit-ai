@@ -25,7 +25,7 @@ class Span:
 
     start: int
     next: int  # where the next download begins
-    open: tuple[str, ...] = ()  # IDs of games in it that were still being played
+    open: tuple[str, ...] = ()  # IDs of games in it to ask for again: still being played, or unreadable
 
 
 # Usernames ignore case on both sites. Each player has their own view of a game,

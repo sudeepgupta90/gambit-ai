@@ -445,3 +445,17 @@ def test_every_answer_is_closed(store, fake_lichess, game_at, broken):
         fetch(store, server)
     fetch(store, server)
     assert len(server.answers) == 3 and all(answer.closed for answer in server.answers)
+
+
+def test_an_unreadable_game_is_left_out_and_asked_for_again(store, fake_lichess, game_at):
+    whole = game_at("odd", ago(days=2))
+    server = fake_lichess(game_at("one", ago(days=3)), {k: v for k, v in whole.items() if k != "lastMoveAt"}, game_at("two", ago(days=1)))
+    left_out = []
+    download(store, "alice", ago(days=30), server, unreadable=left_out.append)
+    assert stored(store) == ["one", "two"]
+    assert left_out == ["https://lichess.org/odd"]
+
+    server.games[1] = whole
+    fetch(store, server)
+    assert stored(store) == ["one", "odd", "two"]
+    assert store.lichess_span("alice").open == ()

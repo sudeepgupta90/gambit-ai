@@ -274,8 +274,6 @@ def test_network_down_with_nothing_stored(root, capsys):
 
 
 def test_unknown_player(root, chesscom, capsys):
-    run(root, chesscom)  # even with stored games
-    capsys.readouterr()
     chesscom.errors = {None: UnknownPlayer("alice")}
 
     assert run(root, chesscom) == 1
@@ -283,6 +281,42 @@ def test_unknown_player(root, chesscom, capsys):
     output = capsys.readouterr()
     assert output.out == ""
     assert "No Chess.com player named alice" in output.err
+
+
+def test_a_player_who_is_gone_keeps_the_stored_games(root, chesscom, capsys):
+    run(root, chesscom)
+    capsys.readouterr()
+    chesscom.errors = {None: UnknownPlayer("alice")}
+
+    assert run(root, chesscom) == 0
+
+    out = capsys.readouterr().out
+    assert "Chess.com no longer has a player named alice. Some games may be missing." in out
+    assert "1 game," in out
+
+
+def test_an_unreadable_game_does_not_stop_the_rest(root, record, capsys):
+    odd = record(2, NOW - timedelta(days=40))
+    del odd["time_class"]
+    fetch = FakeChessCom({(2026, 11): [odd, record(1, NOW - timedelta(days=41)), None]})
+
+    assert run(root, fetch) == 0
+
+    output = capsys.readouterr()
+    assert "1 game," in output.out
+    assert "Left out 2 games with data that could not be read, such as a game without a link" in output.err
+    fetch.asked.clear()
+    run(root, fetch)
+    assert (2026, 11) in fetch.asked and (2026, 10) not in fetch.asked  # only that month is asked for again
+
+
+def test_output_to_a_file_does_not_depend_on_the_code_page(root, chesscom, monkeypatch):
+    file = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(file, encoding="cp932"))
+    monkeypatch.setattr("gambit_ai.cli.render", lambda *args: "Gr\u00fcnfeld Defense \u2013 Caf\u00e9")
+    assert run(root, chesscom) == 0
+    sys.stdout.flush()
+    assert file.getvalue().decode("utf-8") == "Gr\u00fcnfeld Defense \u2013 Caf\u00e9"
 
 
 def test_bad_setting_is_one_line(root, chesscom, capsys):

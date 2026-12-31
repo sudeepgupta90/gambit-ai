@@ -106,7 +106,8 @@ def derive(game: Game, evals: list[PositionEval]) -> GameFacts:
         positions.append(board.copy(stack=False))
 
     players_turn = board.turn == player
-    final_cp = evals[-1].cp if players_turn else -evals[-1].cp
+    final = evals[len(positions) - 1]  # not the last one if the file goes on after the end of the game
+    final_cp = final.cp if players_turn else -final.cp
     opening = find_opening(positions) or Opening(game.opening, None, 0)
     return GameFacts(game, moves[player], moves[not player], win_chance(final_cp), players_turn, opening)
 

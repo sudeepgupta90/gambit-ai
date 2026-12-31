@@ -92,8 +92,11 @@ def ply_count(game: Game) -> int:
     return 0 if parsed is None else sum(1 for _ in parsed.mainline_moves())
 
 
-def evaluate_game(game: Game, evaluate) -> list[PositionEval]:
-    """Evaluate every position, then look deeper around both players' costly moves."""
+def evaluate_game(game: Game, evaluate, evals: list[PositionEval] | None = None) -> list[PositionEval]:
+    """Evaluate every position, then look deeper around both players' costly moves.
+
+    With `evals` from an earlier run, only look deeper where that is still needed.
+    """
     parsed = _parse(game)
     board = parsed.board()
     positions = [board.copy()]
@@ -108,8 +111,21 @@ def evaluate_game(game: Game, evaluate) -> list[PositionEval]:
             return PositionEval(ply, 0, cp, None)
         return PositionEval(ply, depth, *evaluate(positions[ply], depth))
 
-    evals = [search(ply, DEPTH) for ply in range(len(positions))]
+    evals = list(evals) if evals else [search(ply, DEPTH) for ply in range(len(positions))]
 
+    # A deeper score can make the move before or after it look costly, so repeat until nothing new turns up.
+    while costly := _quick_around_costly(moves, evals):
+        for ply in sorted(costly):
+            quick, deep = evals[ply], search(ply, DEEP_DEPTH)
+            if quick.second is not None:
+                second = quick.second if deep.best == quick.best else quick.cp
+                deep = replace(deep, second=min(second, deep.cp))
+            evals[ply] = deep
+    return evals
+
+
+def _quick_around_costly(moves: list[chess.Move], evals: list[PositionEval]) -> set[int]:
+    """Return the positions before and after costly moves that only had the quick search."""
     costly = set()
     for ply, move in enumerate(moves):
         if move.uci() == evals[ply].best:
@@ -117,13 +133,7 @@ def evaluate_game(game: Game, evaluate) -> list[PositionEval]:
         # The position after the move is scored for the opponent, hence the minus.
         if win_chance(evals[ply].cp) - win_chance(-evals[ply + 1].cp) >= COSTLY_LOSS:
             costly |= {ply, ply + 1}
-    for ply in sorted(costly):
-        quick, deep = evals[ply], search(ply, DEEP_DEPTH)
-        if quick.second is not None:
-            second = quick.second if deep.best == quick.best else quick.cp
-            deep = replace(deep, second=min(second, deep.cp))
-        evals[ply] = deep
-    return evals
+    return {ply for ply in costly if evals[ply].depth == DEPTH}
 
 
 def analyse_games(
@@ -142,13 +152,13 @@ def analyse_games(
         with engine_factory(engine_path) as engine:
             return engine.name
 
-    def analyse(game: Game) -> list[PositionEval]:
+    def analyse(game: Game, evals: list[PositionEval] | None) -> list[PositionEval]:
         with engine_factory(engine_path) as engine:
             running.add(engine)
             try:
                 if stopping.is_set():  # interrupted while this engine was starting
                     raise chess.engine.EngineError("interrupted")
-                return evaluate_game(game, engine.evaluate)
+                return evaluate_game(game, engine.evaluate, evals)
             finally:
                 running.discard(engine)
 
@@ -158,8 +168,9 @@ def analyse_games(
     try:
         # Even this engine starts in the pool: Ctrl-C while starting one here would leave it open.
         settings = settings_key(pool.submit(engine_name).result())
-        todo = [g for g in games if store.evals(g.id, settings) is None and _needs_analysis(g)]
-        pending = {pool.submit(analyse, game): game for game in todo}
+        stored = ((game, store.evals(game.id, settings)) for game in games)
+        todo = [(game, evals) for game, evals in stored if _needs_analysis(game, evals)]
+        pending = {pool.submit(analyse, game, evals): game for game, evals in todo}
         for done, future in enumerate(as_completed(list(pending)), start=1):
             game = pending[future]
             try:
@@ -205,10 +216,13 @@ def _parse(game: Game) -> chess.pgn.Game:
     return parsed
 
 
-def _needs_analysis(game: Game) -> bool:
-    """Long enough, or unreadable, which the analysis then reports as a failure."""
+def _needs_analysis(game: Game, evals: list[PositionEval] | None) -> bool:
+    """Long enough, or unreadable, which the analysis then reports as a failure.
+
+    A game with evaluations needs more only if an earlier version left out a deeper search.
+    """
     try:
-        _parse(game)
+        moves = list(_parse(game).mainline_moves())
     except ValueError:
         return True
-    return ply_count(game) >= MIN_PLIES
+    return bool(_quick_around_costly(moves, evals)) if evals else len(moves) >= MIN_PLIES

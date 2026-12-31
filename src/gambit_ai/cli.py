@@ -19,7 +19,15 @@ import typer
 
 from gambit_ai import lichess
 from gambit_ai.analysis import MIN_PLIES, Engine, analyse_games, ply_count, settings_key
-from gambit_ai.chesscom import Game, NetworkError, UnknownPlayer, fetch_month, months_between, parse_game
+from gambit_ai.chesscom import (
+    UNREADABLE,
+    Game,
+    NetworkError,
+    UnknownPlayer,
+    fetch_month,
+    months_between,
+    parse_game,
+)
 from gambit_ai.config import ConfigError, Settings, load_settings
 from gambit_ai.facts import GameFacts, derive
 from gambit_ai.focus import load_week, save_week
@@ -86,6 +94,8 @@ def main(
     """
     root = Path.cwd() if root is None else root
     now = datetime.now(timezone.utc) if now is None else now
+    # In a file or a pipe, Windows would use an encoding that lacks letters of some openings.
+    sys.stdout.reconfigure(encoding="utf-8")
 
     def run(command, options: dict, *args) -> int:
         """Run `command(settings, tools, *args)` and return the exit code."""
@@ -417,15 +427,24 @@ def _facts(
 def _download(store: Store, settings: Settings, since: datetime, tools: Tools) -> NetworkError | None:
     """Store the games since then that are not stored yet. Return the error that stopped it, if any."""
     _say(f"Downloading games from {settings.site_name}...")
+    unreadable = set()
     try:
         if settings.site == "lichess":
-            lichess.download(store, settings.username, since, tools.lichess_opener, _wait_for_lichess)
+            lichess.download(
+                store, settings.username, since, tools.lichess_opener, _wait_for_lichess, unreadable.add
+            )
         else:
-            _download_months(store, settings.username, since, tools)
+            _download_months(store, settings.username, since, tools, unreadable.add)
     except UnknownPlayer as error:
-        raise CommandError(f"No {settings.site_name} player named {settings.username}") from error
+        if not store.games(settings.username, since=0, site=settings.site):
+            raise CommandError(f"No {settings.site_name} player named {settings.username}") from error
+        # The account was closed or renamed, but its games are still here.
+        return NetworkError(f"{settings.site_name} no longer has a player named {settings.username}")
     except NetworkError as error:
         return error
+    finally:
+        if unreadable:
+            _say(f"Left out {count_games(len(unreadable))} with data that could not be read, such as {min(unreadable)}")
     return None
 
 
@@ -434,17 +453,33 @@ def _wait_for_lichess(seconds: int) -> None:
     sleep(seconds)
 
 
-def _download_months(store: Store, username: str, since: datetime, tools: Tools) -> None:
-    """Store the games of each month that may have new ones on Chess.com."""
+def _download_months(
+    store: Store, username: str, since: datetime, tools: Tools, unreadable: Callable[[str], None]
+) -> None:
+    """Store the games of each month that may have new ones on Chess.com.
+
+    Call `unreadable` with the link of each game that is left out because its record makes no sense.
+    """
     # Chess.com's monthly archives run on UTC.
     now = tools.now.astimezone(timezone.utc)
     for year, month in months_between(since.astimezone(timezone.utc), now):
         if store.is_final(username, year, month):
             continue
         records = tools.fetch(username, year, month)
-        games = [game for record in records if (game := parse_game(record, username))]
+        games, complete = [], True
+        for record in records:
+            try:
+                game = parse_game(record, username)
+            except UNREADABLE:
+                complete = False  # so ask for this month again next time
+                link = record.get("url") if isinstance(record, dict) else None
+                unreadable(str(link or "a game without a link"))
+                continue
+            if game:
+                games.append(game)
         next_month = datetime(year + month // 12, month % 12 + 1, 1, tzinfo=timezone.utc)
-        store.save_month(username, year, month, games, final=now >= next_month + timedelta(days=1))
+        final = complete and now >= next_month + timedelta(days=1)
+        store.save_month(username, year, month, games, final)
 
 
 def _analyse(games, store: Store, path: str, workers: int, engine_factory, announcement: str, progress) -> tuple[dict[str, str], str]:

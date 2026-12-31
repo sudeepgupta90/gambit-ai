@@ -322,3 +322,30 @@ def test_settling_does_not_depend_on_earlier_searches():
         alone = engine.settles_at(board, "d3d2")
     assert alone == after_a_deep_search
     assert alone > 5  # with a memory of the deep search it would be found almost at once
+
+
+# At depth 16 the position after 2. Nf3 looks better for Black, which makes the good 2... Nc6 look costly.
+RIPPLE = {(2, 12): 300, (3, 16): 300, (4, 16): -300}
+
+
+def test_a_deeper_score_never_stands_next_to_a_quick_one_at_a_costly_move():
+    engines = FakeEngines(scores(RIPPLE))
+    evals = evaluate_game(game(), engines("").evaluate)
+    assert engines.plies(16) == [1, 2, 3, 4]
+    assert evals[4].cp == -300  # so Black's move, from +300 to -(-300), lost nothing
+
+
+def test_stored_games_get_the_deeper_searches_they_lack(store):
+    played = game()
+    whole = evaluate_game(played, FakeEngines(scores(RIPPLE))("").evaluate)
+    lacking = [PositionEval(4, 12, 0, None) if e.ply == 4 else e for e in whole]
+    store.save_evals(played.id, "Fake 1 12/16", lacking)
+
+    engines = FakeEngines(scores(RIPPLE))
+    analyse([played], store, engines)
+    assert [(board.ply(), depth) for board, depth in engines.calls] == [(4, 16)]
+    assert store.evals(played.id, "Fake 1 12/16") == whole
+
+    engines.calls.clear()
+    analyse([played], store, engines)
+    assert engines.calls == []

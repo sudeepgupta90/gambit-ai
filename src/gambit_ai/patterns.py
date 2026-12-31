@@ -268,7 +268,8 @@ def _chance_order(row: Chances) -> tuple[bool, int, str]:
 def _chances(moves: list[MoveFact]) -> list[tuple[str, str]]:
     """Kind and outcome of each chance.
 
-    The same best move on consecutive turns is one chance. So is a whole mating attack, under its first length.
+    The same best move on consecutive turns is one chance. So is a whole mating attack, under its first length,
+    and it is missed if any move gave the mate up, even if the opponent then allowed another.
     """
     chances = []
     for same, run in groupby(moves, key=_same_chance):
@@ -280,7 +281,7 @@ def _chances(moves: list[MoveFact]) -> list[tuple[str, str]]:
         if kind == "mate in 1":
             outcome = "found" if run[0].played.endswith("#") else "missed"
         elif kind.startswith("mate"):
-            outcome = "found" if run[-1].mate_kept else "missed"
+            outcome = "found" if all(move.mate_kept for move in run) else "missed"
         elif losses[-1] < FOUND:
             outcome = "found"
         else:

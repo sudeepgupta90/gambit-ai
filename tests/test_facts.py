@@ -225,6 +225,15 @@ def test_moves_after_the_game_is_over_are_ignored():
     assert derive(odd, over).moves == []
 
 
+def test_the_final_win_chance_is_from_where_the_game_ended():
+    # Bare kings are a draw, but the file goes on for one more half-move, with a score for the other side.
+    pgn = '[SetUp "1"]\n[FEN "7k/8/6K1/8/8/8/8/8 w - - 0 1"]\n\n1. Kf6 *'
+    over = [PositionEval(0, 0, 0, None), PositionEval(1, 12, -900, None)]
+
+    facts = derive(game("", pgn=pgn), over)
+    assert (facts.final_win_chance, facts.players_turn) == (50, True)
+
+
 def test_en_passant_can_be_followed():
     played = game("1. e4 a6 2. e5 d5 3. exd6 Nf6")
 

@@ -47,6 +47,9 @@ def diagnose(board: chess.Board, move: chess.Move, before: PositionEval, after: 
 
     if kept - got >= MATERIAL:
         if got <= -MATERIAL and -got >= kept:
+            first = chess.Move.from_uci(after.line[0])
+            if first.promotion and not replied.is_capture(first):  # nothing was there to be taken
+                return Cause("allowed_tactic", "promotion")
             ply = next(ply for ply, balance in actual if balance <= -MATERIAL)
             if ply == 1 or _takes_freely(replied, after.line):
                 return Cause("hanging")

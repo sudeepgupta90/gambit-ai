@@ -3,14 +3,14 @@
 import json
 import time
 import urllib.request
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import replace
 from datetime import datetime
 from http.client import HTTPException
 from urllib.error import HTTPError
 from urllib.parse import quote, urlencode
 
-from gambit_ai.chesscom import USER_AGENT, Game, NetworkError, UnknownPlayer
+from gambit_ai.chesscom import UNREADABLE, USER_AGENT, Game, NetworkError, UnknownPlayer
 from gambit_ai.store import Span, Store
 
 API = "https://lichess.org/api/games"
@@ -100,8 +100,18 @@ def _pgn(record: dict) -> str:
     return " ".join([*words, result])
 
 
-def download(store: Store, username: str, since: datetime, opener=urllib.request.urlopen, sleep=time.sleep) -> None:
-    """Store the games that started since then and are not stored yet. Whatever stops it, the games so far are kept."""
+def download(
+    store: Store,
+    username: str,
+    since: datetime,
+    opener=urllib.request.urlopen,
+    sleep=time.sleep,
+    unreadable: Callable[[str], None] = lambda link: None,
+) -> None:
+    """Store the games that started since then and are not stored yet. Whatever stops it, the games so far are kept.
+
+    Call `unreadable` with the link of each game that is left out because its record makes no sense.
+    """
 
     def games_of(sort: str, **period: int) -> Iterator[dict]:
         # Without `ongoing`, a game still being played would be missed for good once a newer one is stored.
@@ -118,18 +128,23 @@ def download(store: Store, username: str, since: datetime, opener=urllib.request
             records = list(_records(f"{API}/export/_ids?clocks=true", ",".join(asked).encode(), opener, sleep))
             deleted = set(asked) - {record["id"] for record in records}
             span = replace(span, open=tuple(id for id in span.open if id not in deleted))
-            span = _keep(store, username, records, span)
-        span = _keep(store, username, games_of("dateAsc", since=span.next), span, "next")
+            span = _keep(store, username, records, span, unreadable)
+        span = _keep(store, username, games_of("dateAsc", since=span.next), span, unreadable, "next")
     if span is None or first < span.start:
         # Lichess leaves out games from the very moment of `until`.
         until = {"until": span.start + 1} if span else {}
-        span = _keep(store, username, games_of("dateDesc", since=first, **until), span, "start")
+        span = _keep(store, username, games_of("dateDesc", since=first, **until), span, unreadable, "start")
         if span:
             store.save_lichess(username, [], replace(span, start=first))
 
 
 def _keep(
-    store: Store, username: str, records: Iterable[dict], span: Span | None, edge: str | None = None
+    store: Store,
+    username: str,
+    records: Iterable[dict],
+    span: Span | None,
+    unreadable: Callable[[str], None],
+    edge: str | None = None,
 ) -> Span | None:
     """Store the games in batches, also if the records break off, and move this edge of the span along with them.
 
@@ -138,11 +153,16 @@ def _keep(
     games = []
     try:
         for record in records:
-            if game := parse_game(record, username):
+            try:
+                game, again = parse_game(record, username), record["status"] in UNFINISHED
+            except UNREADABLE:
+                game, again = None, True
+                unreadable(f"https://lichess.org/{record['id']}")
+            if game:
                 games.append(game)
             span = span or Span(record["createdAt"], record["createdAt"])
             still_open = [id for id in span.open if id != record["id"]]
-            if record["status"] in UNFINISHED:
+            if again:
                 still_open.append(record["id"])
             span = replace(span, open=tuple(still_open), **({edge: record["createdAt"]} if edge else {}))
             if len(games) == BATCH:
