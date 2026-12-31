@@ -134,6 +134,21 @@ def test_report_is_printed_and_saved(root, chesscom, capsys):
     assert "1 game," in out
 
 
+def test_report_links_to_the_schools_page_only_if_it_is_there(root, record, capsys, monkeypatch):
+    monkeypatch.setattr("gambit_ai.style.MIN_GAMES", 1)
+    monkeypatch.setattr("gambit_ai.style.MIN_CASES", 0)
+    fetch = FakeChessCom({(2026, 12): [record()]})
+    assert run(root, fetch) == 0
+    assert "schools-of-chess" not in capsys.readouterr().out
+    page = root / "docs" / "schools-of-chess.md"
+    page.parent.mkdir()
+    page.write_text("# The schools of chess")
+    assert run(root, fetch) == 0
+    link = "../../docs/schools-of-chess.md"
+    assert f"({link})" in capsys.readouterr().out
+    assert (report_path(root).parent / link).resolve() == page.resolve()
+
+
 def test_options_reach_the_report(root, chesscom, capsys):
     assert run(root, chesscom, args=["--days", "7", "--time-class", "blitz"]) == 0
 
@@ -888,6 +903,14 @@ def test_a_long_first_run_saves_a_first_look(root, record, capsys):
     assert f"First look saved to {report_path(root)}" in err
     assert out == report_path(root).read_text()  # the full report has replaced it
     assert "80 games," in out and "first look" not in out
+
+
+def test_a_first_look_links_to_the_schools_page_too(root, record, monkeypatch):
+    monkeypatch.setattr("gambit_ai.style.MIN_GAMES", 1)
+    page = root / "docs" / "schools-of-chess.md"
+    page.parent.mkdir()
+    page.write_text("# The schools of chess")
+    assert "(../../docs/schools-of-chess.md)" in run_with_first_look(root, many(record, 80))
 
 
 def test_the_newest_games_are_analysed_first(root, record):

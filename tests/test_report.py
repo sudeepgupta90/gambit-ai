@@ -539,3 +539,124 @@ def test_centre_pushes_have_their_own_wording():
 
 def test_no_themes_section_without_a_theme():
     assert "Themes to study" not in render([facts(*hanging(3))], 180, [], "sample", "all")
+
+
+def style_section(games, schools=None):
+    return render(games, 180, [], "sample", "all", schools).split("## Your playing style\n")[1].split("\n## ")[0]
+
+
+def test_style_needs_a_hundred_games():
+    section = style_section([facts(number=n) for n in range(99)], "../schools.md")
+    assert "needs at least 100 analysed games, and this report has 99" in section
+    assert "|" not in section and "school" not in section
+
+
+def styled(mine, theirs, **options):
+    from test_style import games
+
+    return games(100, mine, theirs, **options)
+
+
+def test_style_compares_and_names_the_closest_school():
+    from test_style import prefer
+
+    games = prefer(styled(dict(took=2, checked=2), dict(took=6, checked=6)), ("Be2", "Nxe4"), ("Rd1", "Re1+"))
+    section = style_section(games, "../schools.md")
+    assert "| Took, when that lost no material | 20% | 60% | less often |" in section
+    assert "| Gave check, when that lost no material | 20% | 60% | less often |" in section
+    assert "you could trade with Nxe5 and played Be7. The computer rates both about the same. [Game](" in section
+    assert "you could give check with Re8+ and played Rd8." in section
+    assert section.count("?color=black)") == 2 and "?color=white" not in section  # the newest game was as Black
+    assert "**Closest school: the Hypermoderns.**" in section and "not a measurement" in section
+    assert "[The schools of chess](../schools.md)" in section
+    assert "Do this" not in section
+
+
+def test_style_without_the_schools_page_has_no_link():
+    assert "](../" not in style_section(styled(dict(took=2), dict(took=6)))
+
+
+def test_style_can_find_no_clear_lean():
+    section = style_section(styled(dict(took=4, checked=4), dict(took=4, checked=4)))
+    assert "| Took, when that lost no material | 40% | 40% | no clear difference |" in section
+    assert "**Closest school: no clear lean.**" in section
+    assert "- [Move" not in section
+
+
+def test_style_shows_the_pace_in_seconds():
+    section = style_section(styled(dict(seconds=10.0), dict(seconds=20.0)))
+    assert "| Time for a move | 10 seconds | 20 seconds | faster |" in section
+
+
+def test_style_cannot_compare_one_colour():
+    section = style_section(styled(dict(took=2), dict(took=6), colours=(True,)), "../schools.md")
+    assert "with both colours" in section
+    assert "|" not in section and "Closest" not in section
+
+
+def test_a_player_who_takes_gets_such_an_example():
+    from dataclasses import replace
+
+    games = styled(dict(took=6), dict(took=2))
+    for g in games:
+        g.moves[:] = [replace(m, best="Bd3", loss=1.0) if "x" in m.played else m for m in g.moves]
+    section = style_section(games)
+    assert "you played Nxe5, and could play the quiet Bd3. The computer rates both about the same. [Game](" in section
+    assert "You take and trade more readily" in section
+
+
+def habit(key, mine, theirs, lean, **fields):
+    from gambit_ai.style import Habit
+
+    return Habit(key, mine, theirs, lean, **fields)
+
+
+def style_text(*habits, school=None):
+    from gambit_ai.report import _style
+    from gambit_ai.style import Style
+
+    return "\n".join(_style(Style(list(habits), school, []), 100, None))
+
+
+@pytest.mark.parametrize("key, lean, verdict, sentence", [
+    ("taking", -1, "less often", "You leave pieces and pawns facing each other more often"),
+    ("taking", 1, "more often", "You take and trade more readily"),
+    ("checks", -1, "less often", "You give check less often"),
+    ("checks", 1, "more often", "You give check more often"),
+    ("castling", -1, "less often", "You castle queenside less often"),
+    ("castling", 1, "more often", "You castle queenside more often"),
+    ("pace", -1, "faster", "You decide faster"),
+    ("pace", 1, "slower", "You take more time"),
+])
+def test_every_lean_has_its_own_words(key, lean, verdict, sentence):
+    mine, theirs = (40, 20) if lean > 0 else (20, 40)
+    text = style_text(habit(key, mine, theirs, lean))
+    assert f"| {verdict} |" in text and sentence in text
+
+
+@pytest.mark.parametrize("school, name, idea", [
+    ("romantic", "the Romantics", "You take more and check more"),
+    ("classical", "the Classical school", "You take more but check less"),
+    ("hypermodern", "the Hypermoderns", "You take less and check less"),
+])
+def test_every_school_has_its_own_words(school, name, idea):
+    text = style_text(habit("pace", 10.0, 10.0, 0), school=school)
+    assert f"**Closest school: {name}.** {idea}" in text
+    assert "Sacrifices, plans and defence were not counted" in text  # what was not measured
+
+
+def test_a_habit_that_differs_by_colour_shows_both():
+    text = style_text(habit("castling", 0.33, 0.15, 0, colours=((0.57, 0.12), (0.10, 0.17))))
+    assert "| Castled queenside, when castling | 33% | 15% | depends on the colour |" in text
+    assert "White: you 57%, opponents 12%. Black: you 10%, opponents 17%." in text
+
+
+def test_a_habit_of_the_opening_says_so():
+    late = "After move 10 this difference is too small to be sure of."
+    assert late in style_text(habit("taking", 0.3, 0.4, -1, only_early=True))
+    assert late not in style_text(habit("taking", 0.3, 0.4, -1))
+
+
+def test_rounding_does_not_hide_a_difference():
+    assert "| 1.6 seconds | 2.4 seconds | faster |" in style_text(habit("pace", 1.6, 2.4, -1))
+    assert "| 3.6% | 4.4% | less often |" in style_text(habit("checks", 0.036, 0.044, -1))
