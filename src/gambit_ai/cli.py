@@ -383,7 +383,7 @@ def _coach(settings: Settings, tools: Tools) -> None:
     except ModuleNotFoundError as error:
         if (error.name or "").split(".")[0] not in ("mcp", "mcp_types", "pydantic"):
             raise
-        raise CommandError('The coach needs one more library. In the folder with the code of gambit, run: pip install ".[coach]"') from error
+        raise CommandError('The coach needs more libraries. Run: pip install "gambit-ai[coach]"') from error
     started = monotonic()
 
     def no_install(root: Path) -> Path:

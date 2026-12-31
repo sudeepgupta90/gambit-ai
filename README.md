@@ -1,4 +1,4 @@
-<img src="docs/images/chess_clt45.svg" alt="White chess piece: a knight's head on a rook's base" width="120">
+<img src="https://raw.githubusercontent.com/sudeepgupta90/gambit-ai/main/docs/images/chess_clt45.svg" alt="White chess piece: a knight's head on a rook's base" width="120">
 
 # gambit-ai
 
@@ -11,14 +11,13 @@ A personal chess coach that finds the recurring weaknesses in your own games and
 
 1. Pull your recent games from Chess.com or Lichess.
 2. Analyse them on your own computer with Stockfish.
-3. Find the patterns that repeat across games, such as missed pawn breaks, recurring tactical oversights or
-   opening lines that keep going wrong.
+3. Find the patterns that repeat across games, such as missed pawn breaks, recurring tactical oversights or opening lines that keep going wrong.
 4. Turn each pattern into something to study: a line, an opening, puzzles or model games.
 
 Stockfish and plain code work out the facts. A later version will let Claude explain them, but never judge positions
 itself.
 
-See [ROADMAP.md](ROADMAP.md) for what comes next.
+See [ROADMAP.md](https://github.com/sudeepgupta90/gambit-ai/blob/main/ROADMAP.md) for what comes next.
 
 ## What it does today
 
@@ -51,16 +50,20 @@ The report cannot explain every mistake. It says how many stay unexplained.
 
 ## Install
 
-You need Python 3.11 or newer. In your clone of this repository:
+You need Python 3.11 or newer. Make a folder for gambit, which will also hold your games and reports, and install it there:
 
 ```sh
+mkdir gambit
+cd gambit
 python3 -m venv .venv
-.venv/bin/pip install .
+.venv/bin/pip install gambit-ai
 ```
+
+On Windows, write `.venv\Scripts\` instead of `.venv/bin/`, here and below.
 
 ## Set up
 
-Create a `data` folder in the project folder (`mkdir -p data`), and in it the file `config.toml`:
+Create a `data` folder in the gambit folder (`mkdir data`), and in it the file `config.toml`:
 
 ```toml
 username = "your-name"   # your username on Chess.com or Lichess
@@ -87,7 +90,7 @@ missing. Lichess sends about 25 games a second, so the first download can take a
 
 ## Run
 
-Run it from the project folder:
+Run it from the gambit folder:
 
 ```sh
 .venv/bin/gambit report
@@ -127,6 +130,38 @@ It shows what decided the game (your opponent's costliest mistakes if you won, y
 a position you could still play), a label for each move worth a look (inaccuracy, mistake or blunder: a win chance lower
 by 5, 10 or 15 points, as on Lichess), and how both players did in each phase. Add `--all-moves` for every move.
 
+To have a chatbot explain one of your moves, print the facts about it and paste them into the chat:
+
+```sh
+.venv/bin/gambit game https://www.chess.com/game/live/123456789 --move 24
+```
+
+The facts come from Stockfish and gambit: the position, what the move cost, the better move, the best play after each, the
+cause, and how hard the better move was to find if it was clearly the best one. They end with rules that tell the chatbot not to add moves or reasons of
+its own; it can still get things wrong. They contain no usernames or links, and gambit itself sends them nowhere.
+
+Or let the chatbot look your games up itself. Then you can just ask "explain move 10 of my last game", "why
+did I lose my last game?", "what should I study?" or "did I get better?". This needs the coach's libraries, and
+one line for Claude Code, run in this folder:
+
+```sh
+.venv/bin/pip install "gambit-ai[coach]"
+claude mcp add gambit -- "$PWD/.venv/bin/gambit" coach --folder "$PWD"
+```
+
+The same install brings [chess-analysis-mcp](https://pypi.org/project/chess-analysis-mcp/), a second server that answers
+questions about any position, such as "what if I had played Nf3?". Add it with the Stockfish that gambit downloaded:
+
+```sh
+claude mcp add chess -- "$PWD/.venv/bin/chess-analysis-mcp" --engine "$PWD/engines/stockfish"
+```
+
+If gambit uses a Stockfish from your `PATH`, leave out `--engine` and what follows it.
+
+Other chat programs that can start MCP servers use the same command. The chatbot's company then gets the moves, ratings,
+results and times of the games you ask about, and the report or progress page if you ask about all your games, but no
+usernames and no links to them. Do not use it for a game in progress.
+
 The first run of the report or the plan analyses about 15 games a minute on a four-core laptop, so 180 days can take
 half an hour if you play a lot. It starts with your newest games, and after 40 of them, a few minutes in, the report
 saves a first look that you can already read. Later runs only analyse new games. You can stop with Ctrl-C and run the
@@ -134,21 +169,31 @@ command again to carry on.
 
 ## Stockfish
 
-If you have no Stockfish, the first run downloads the official Stockfish 19 build (81 MB) to `engines/stockfish`.
-The automatic download covers Linux x86-64 only. On other systems, install it yourself (macOS:
-`brew install stockfish`).
+If you have no Stockfish, the first run downloads the official Stockfish 19 build for your computer (about 80 MB)
+to `engines/stockfish` (`engines\stockfish.exe` on Windows). There are builds for:
+
+| System  | Processors               |
+|---------|--------------------------|
+| Linux   | x86-64, ARM64, RISC-V 64 |
+| macOS   | Intel, Apple             |
+| Windows | x86-64, ARM64            |
+
+Only Linux x86-64 has been tried on a real computer. The downloads for Linux on ARM64 and RISC-V, macOS and Windows
+have only been tested through automated tests that simulate those systems.
+
+On any other system or processor, install Stockfish yourself and put it on your `PATH` or in the config file.
 
 To use your own copy, put it on your `PATH`, or name it in `data/config.toml`:
 
 ```toml
-stockfish = "/path/to/stockfish"   # a relative path starts at the project folder
+stockfish = "/path/to/stockfish"   # a relative path starts at the gambit folder
 ```
 
-A path in the config file comes first, then `engines/stockfish`, then `PATH`.
+A path in the config file comes first, then the copy in `engines/`, then `PATH`.
 
 ## Your data
 
-Everything stays in the project's `data/` folder, which git ignores: your settings, the downloaded games and their
+Everything stays in the `data/` folder: your settings, the downloaded games and their
 analysis (`gambit.db`), the reports (`reports/`), the plans with your current week and earlier focuses (`plans/`), and
 the progress pages (`progress/`). The only detail about you that is sent out is your username, to Chess.com or
 Lichess, to download your games.
@@ -169,11 +214,11 @@ It relies on [Stockfish](https://stockfishchess.org/) and [python-chess](https:/
 
 ## License
 
-[GPL-3.0](LICENSE).
+[GPL-3.0](https://github.com/sudeepgupta90/gambit-ai/blob/main/LICENSE).
 
 The logo is ["Chess clt45"](https://commons.wikimedia.org/wiki/File:Chess_clt45.svg) by
 [NikNaks93](https://commons.wikimedia.org/wiki/User:NikNaks93), after work by Cburnett and OmegaChessFan, under
 [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). The GPL does not cover it; see the
-[full credit](docs/images/ATTRIBUTION.md).
+[full credit](https://github.com/sudeepgupta90/gambit-ai/blob/main/docs/images/ATTRIBUTION.md).
 
 This project is not affiliated with or endorsed by Chess.com or Lichess.
