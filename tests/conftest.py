@@ -1,10 +1,15 @@
 import copy
 import io
 import json
+import os
 from http.client import IncompleteRead
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import pytest
+
+# Typer reads these when it is imported, and would then colour the help, which splits the names of the options.
+for name in ("GITHUB_ACTIONS", "FORCE_COLOR", "PY_COLORS"):
+    os.environ.pop(name, None)
 
 RECORD = {
     "url": "https://www.chess.com/game/live/1",
